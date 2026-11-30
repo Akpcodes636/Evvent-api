@@ -1,11 +1,13 @@
 from html import escape
+from urllib.parse import quote
 
-# from mailjet_rest import Client
+import httpx
 
 from core.config import settings
 from logger import logger
 
 import base64
+import re
 import smtplib
 
 from email.message import EmailMessage
@@ -273,12 +275,14 @@ def _render_forgot_password_email(
     expires_minutes: int,
 ) -> tuple[str, str, str]:
     subject = "Reset your Evvent password"
+    reset_link = f"{settings.PASSWORD_RESET_URL}?token={quote(reset_token, safe='')}"
 
     text_body = (
         f"Hi {first_name},\n\n"
         "We received a request to reset your Evvent password.\n"
-        f"Your reset code is: {reset_token}\n\n"
-        f"This code expires in {expires_minutes} minutes.\n"
+        f"Choose a new password here: {reset_link}\n\n"
+        f"Or use this reset code: {reset_token}\n\n"
+        f"The link and code expire in {expires_minutes} minutes.\n"
         "If you didn't request this, you can ignore this email. Your password will not change.\n\n"
         "The Evvent Team"
     )
@@ -286,19 +290,21 @@ def _render_forgot_password_email(
     body_html = (
         _heading("Reset your password.")
         + _lead(
-            f"Hi {_e(first_name)}, enter this code in the app to set a new password. "
-            f"It expires in {int(expires_minutes)} minutes."
+            f"Hi {_e(first_name)}, use the button below to choose a new password. "
+            f"The link expires in {int(expires_minutes)} minutes."
         )
+        + _button("Reset password", reset_link)
+        + _p("Or use this reset code:", center=True)
         + _panel(
-            f'<div class="ref" style="font-family:{MONO};font-size:30px;line-height:36px;font-weight:600;'
-            f'letter-spacing:6px;color:{BRAND};text-align:center;">{_e(reset_token)}</div>',
+            f'<div style="font-family:{MONO};font-size:15px;line-height:22px;font-weight:600;'
+            f'word-break:break-all;color:{BRAND};text-align:center;">{_e(reset_token)}</div>',
             padding="28px 16px",
         )
         + _divider()
         + _note("Didn't request this? You can safely ignore this email. Your password will not change.")
     )
 
-    return subject, text_body, _wrap(body_html, preheader=f"Your reset code expires in {expires_minutes} minutes.")
+    return subject, text_body, _wrap(body_html, preheader=f"Your reset link expires in {expires_minutes} minutes.")
 
 
 def _render_password_reset_success_email(first_name: str) -> tuple[str, str, str]:
@@ -545,6 +551,72 @@ def send_organizer_booking_notification_email(
 # sender
 # ---------------------------------------------------------------------------
 
+def _send_via_brevo(
+    to_email: str,
+    to_name: str,
+    subject: str,
+    text_body: str,
+    html_body: str,
+    *,
+    log_label: str,
+    inline_images: dict[str, bytes] | None,
+    image_urls: dict[str, str] | None,
+) -> None:
+    """
+    Send through Brevo's HTTPS API, which works on hosts that block SMTP ports.
+
+    Brevo doesn't support CID images. Each one is loaded from its public URL
+    instead, and also attached in case the email app blocks remote images.
+    """
+    if not settings.BREVO_SENDER_EMAIL:
+        raise RuntimeError("BREVO_SENDER_EMAIL is not configured")
+
+    attachments = []
+    for cid, img_bytes in (inline_images or {}).items():
+        url = (image_urls or {}).get(cid)
+        if url:
+            html_body = html_body.replace(f"cid:{cid}", _e(url))
+        else:
+            html_body = re.sub(
+                rf'<img src="cid:{re.escape(cid)}"[^>]*>',
+                "Your QR code is attached to this email.",
+                html_body,
+            )
+        attachments.append(
+            {"name": f"{cid}.png", "content": base64.b64encode(img_bytes).decode()}
+        )
+
+    payload = {
+        "sender": {
+            "email": settings.BREVO_SENDER_EMAIL,
+            "name": settings.BREVO_SENDER_NAME,
+        },
+        "to": [{"email": to_email, "name": to_name}],
+        "subject": subject,
+        "textContent": text_body,
+        "htmlContent": html_body,
+    }
+    if attachments:
+        payload["attachment"] = attachments
+
+    try:
+        resp = httpx.post(
+            "https://api.brevo.com/v3/smtp/email",
+            json=payload,
+            headers={"api-key": settings.BREVO_API_KEY, "accept": "application/json"},
+            timeout=30,
+        )
+        if resp.is_error:
+            # Brevo's reason (bad key, blocked IP, unverified sender...)
+            logger.error("Brevo HTTP %s: %s", resp.status_code, resp.text[:500])
+        resp.raise_for_status()
+    except Exception:
+        logger.exception("%s failed via Brevo for recipient %s", log_label, to_email)
+        raise
+
+    logger.info("%s accepted by Brevo for %s", log_label, to_email)
+
+
 def _send(
     to_email: str,
     to_name: str,
@@ -554,15 +626,25 @@ def _send(
     *,
     log_label: str,
     inline_images: dict[str, bytes] | None = None,
+    image_urls: dict[str, str] | None = None,
 ) -> None:
     """
-    Send an email via SMTP.
+    Send an email via Brevo when its API key is set, otherwise via SMTP.
+
+    ``image_urls`` maps the same CID names to public URLs, used only by Brevo.
 
     ``inline_images`` maps CID names (e.g. ``"evvent_qr"``) to raw PNG bytes.
     The HTML should reference them as ``<img src="cid:evvent_qr">``.
     When provided the message is built as ``multipart/related`` so the images
     are embedded and rendered by all major email clients (including Gmail).
     """
+    if settings.BREVO_API_KEY:
+        _send_via_brevo(
+            to_email, to_name, subject, text_body, html_body,
+            log_label=log_label, inline_images=inline_images, image_urls=image_urls,
+        )
+        return
+
     if not settings.SMTP_USERNAME or not settings.SMTP_PASSWORD:
         raise RuntimeError("SMTP credentials are not configured")
 
@@ -665,6 +747,7 @@ def send_booking_confirmation_email(
     qr_code_base64: str | None = None,
     host_name: str | None = None,
     host_phone: str | None = None,
+    qr_code_url: str | None = None,
 ) -> None:
     subject, text_body, html_body = _render_booking_confirmation_email(
         attendee_name=attendee_name,
@@ -692,4 +775,5 @@ def send_booking_confirmation_email(
         html_body,
         log_label="booking confirmation email",
         inline_images=inline_images,
+        image_urls={"evvent_qr": qr_code_url} if qr_code_url else None,
     )

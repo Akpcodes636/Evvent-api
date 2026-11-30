@@ -1,5 +1,6 @@
+import asyncio
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -11,9 +12,11 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import SQLAlchemyError
 from fastapi.middleware.cors import CORSMiddleware
 
-from admin.controller import router as admin_router
+from admin.controller import organizer_router, router as admin_router
 from auth.controller import router as auth_router
 from booking.controller import cart_router, router as booking_router
+from booking.services import reconcile_recent_orders
+from core.config import settings
 from core.exceptions import AppError
 from event.controller import categories_router, router as event_router
 from logger import logger
@@ -21,10 +24,27 @@ from utils.uploads import UPLOAD_ROOT
 from fastapi.middleware.gzip import GZipMiddleware
 
 
+async def _reconcile_payments_forever() -> None:
+    """Confirm paid orders whose webhook was missed. Needs no Celery worker."""
+    while True:
+        try:
+            await asyncio.to_thread(reconcile_recent_orders)
+        except Exception:
+            logger.exception("Periodic Paystack check failed")
+        await asyncio.sleep(settings.PAYSTACK_RECONCILE_INTERVAL_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    reconcile_task = None
+    if settings.PAYSTACK_SECRET_KEY and settings.PAYSTACK_RECONCILE_INTERVAL_SECONDS > 0:
+        reconcile_task = asyncio.create_task(_reconcile_payments_forever())
     logger.info("Application startup complete")
     yield
+    if reconcile_task:
+        reconcile_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await reconcile_task
     logger.info("Application shutdown")
 
 
@@ -83,6 +103,7 @@ app.include_router(categories_router)
 app.include_router(booking_router)
 app.include_router(cart_router)
 app.include_router(admin_router)
+app.include_router(organizer_router)
 
 
 @app.get("/")

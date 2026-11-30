@@ -6,6 +6,7 @@ from sqlmodel import Session
 
 from admin.schema import (
     AdminEventListItem,
+    AdminOrderListItem,
     DashboardStats,
     FinanceStats,
     HostListItem,
@@ -27,13 +28,25 @@ from admin.services import (
     list_payouts,
     update_payout_status,
 )
-from auth.dependencies import require_roles
-from auth.services import update_profile
+from auth.dependencies import require_roles, require_super_admin
+from auth.schema import (
+    AdminChangePasswordRequest,
+    AdminSetPasswordRequest,
+    MessageResponse,
+    UserResponse,
+)
+from auth.services import (
+    change_password,
+    list_admins,
+    set_admin_password,
+    update_profile,
+)
+from booking.schema import AttendeeDetailResponse
 from booking.services import cancel_booking, get_booking
 from database.session import get_session
 from event.services import list_events
 from logger import logger
-from model.booking import OrderStatus
+from model.booking import Order, OrderStatus
 from model.event import EventStatus
 from model.user import AccountType, User
 
@@ -41,6 +54,11 @@ from model.user import AccountType, User
 router = APIRouter(
     prefix="/admin",
     tags=["Admin Dashboard"],
+)
+
+organizer_router = APIRouter(
+    prefix="/organizer",
+    tags=["Organizer Dashboard"],
 )
 
 _dashboard_roles = require_roles(
@@ -51,6 +69,11 @@ _dashboard_roles = require_roles(
 
 _admin_only = require_roles(
     AccountType.admin,
+)
+
+_organizer_only = require_roles(
+    AccountType.individual,
+    AccountType.organization,
 )
 
 
@@ -122,80 +145,66 @@ def order_stats(
     )
 
 
+def _order_fields(order: Order) -> dict:
+    return {
+        "order_id": order.uuid,
+        "event": order.event.title,
+        "buyer": f"{order.user.first_name} {order.user.last_name}",
+        "tickets": order.quantity,
+        "total": order.total_amount,
+        "type": "free" if order.is_free else "paid",
+        "status": order.status,
+        "date": order.created_at,
+    }
+
+
+def _admin_order_item(order: Order) -> AdminOrderListItem:
+    return AdminOrderListItem(
+        **_order_fields(order),
+        attendees=[
+            AttendeeDetailResponse.model_validate(attendee)
+            for attendee in sorted(order.attendees, key=lambda a: a.ticket_index)
+        ],
+    )
+
+
 @router.get(
     "/orders",
-    response_model=list[OrderListItem],
+    response_model=list[AdminOrderListItem],
 )
 def manage_orders(
     status: OrderStatus | None = None,
     session: Session = Depends(get_session),
     current_user: User = Depends(_dashboard_roles),
-) -> list[OrderListItem]:
-
-    orders = list_orders(
-        session,
-        current_user,
-        status=status,
-    )
-
+) -> list[AdminOrderListItem]:
+    """List orders, each with the attendees under its buyer."""
     return [
-        OrderListItem(
-            order_id=order.uuid,
-            event=order.event.title,
-            buyer=(
-                f"{order.user.first_name} "
-                f"{order.user.last_name}"
-            ),
-            tickets=order.quantity,
-            total=order.total_amount,
-            type="free" if order.is_free else "paid",
-            status=order.status,
-            date=order.created_at,
-        )
-        for order in orders
+        _admin_order_item(order)
+        for order in list_orders(session, current_user, status=status)
     ]
 
 
 @router.get(
     "/orders/{order_id}",
-    response_model=OrderListItem,
+    response_model=AdminOrderListItem,
 )
 def get_order(
     order_id: UUID,
     session: Session = Depends(get_session),
     current_user: User = Depends(_dashboard_roles),
-) -> OrderListItem:
-
-    order = get_booking(
-        session,
-        current_user,
-        order_id,
-    )
-
-    return OrderListItem(
-        order_id=order.uuid,
-        event=order.event.title,
-        buyer=(
-            f"{order.user.first_name} "
-            f"{order.user.last_name}"
-        ),
-        tickets=order.quantity,
-        total=order.total_amount,
-        type="free" if order.is_free else "paid",
-        status=order.status,
-        date=order.created_at,
-    )
+) -> AdminOrderListItem:
+    return _admin_order_item(get_booking(session, current_user, order_id))
 
 
 @router.post(
     "/orders/{order_id}/refund",
-    response_model=OrderListItem,
+    response_model=AdminOrderListItem,
 )
 def refund_order(
     order_id: UUID,
     session: Session = Depends(get_session),
     current_user: User = Depends(_dashboard_roles),
-) -> OrderListItem:
+) -> AdminOrderListItem:
 
     order = cancel_booking(
         session,
@@ -209,19 +218,7 @@ def refund_order(
         order_id,
     )
 
-    return OrderListItem(
-        order_id=order.uuid,
-        event=order.event.title,
-        buyer=(
-            f"{order.user.first_name} "
-            f"{order.user.last_name}"
-        ),
-        tickets=order.quantity,
-        total=order.total_amount,
-        type="free" if order.is_free else "paid",
-        status=order.status,
-        date=order.created_at,
-    )
+    return _admin_order_item(order)
 
 
 @router.get(
@@ -400,3 +397,97 @@ def update_host_endpoint(
     )
 
     return HostListItem.model_validate(host)
+
+
+# ---------------------------------------------------------------------------
+# Admin passwords
+# ---------------------------------------------------------------------------
+
+@router.patch(
+    "/me/password",
+    response_model=MessageResponse,
+)
+def change_own_admin_password(
+    data: AdminChangePasswordRequest,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(_admin_only),
+) -> MessageResponse:
+    """Change your own admin password. Requires the current password."""
+    change_password(
+        session,
+        current_user,
+        current_password=data.current_password,
+        new_password=data.new_password,
+    )
+    logger.info("Admin %s changed their password", current_user.uuid)
+    return MessageResponse(message="Password updated successfully")
+
+
+@router.get(
+    "/admins",
+    response_model=list[UserResponse],
+)
+def get_admins(
+    session: Session = Depends(get_session),
+    _: User = Depends(require_super_admin),
+) -> list[UserResponse]:
+    """List admin accounts. Super admin only."""
+    return [UserResponse.model_validate(admin) for admin in list_admins(session)]
+
+
+@router.patch(
+    "/admins/{admin_id}/password",
+    response_model=MessageResponse,
+)
+def set_admin_password_endpoint(
+    admin_id: UUID,
+    data: AdminSetPasswordRequest,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_super_admin),
+) -> MessageResponse:
+    """Set another admin's password. Super admin only."""
+    set_admin_password(session, admin_id, new_password=data.new_password)
+    logger.info(
+        "Super admin %s changed the password of admin %s",
+        current_user.uuid,
+        admin_id,
+    )
+    return MessageResponse(message="Admin password updated successfully")
+
+
+# ---------------------------------------------------------------------------
+# Organizer dashboard
+# ---------------------------------------------------------------------------
+
+@organizer_router.get(
+    "/summary",
+    response_model=FinanceStats,
+)
+def organizer_summary(
+    session: Session = Depends(get_session),
+    current_user: User = Depends(_organizer_only),
+) -> FinanceStats:
+    """
+    Totals for the organizer's own events. Amounts are in kobo.
+
+    - `total_revenue`: completed orders, before commission
+    - `available_balance`: revenue minus commission and all payouts
+    - `pending`: value of orders still awaiting payment
+    """
+    return get_finance_stats(session, current_user)
+
+
+@organizer_router.get(
+    "/orders",
+    response_model=list[OrderListItem],
+)
+def organizer_orders(
+    status: OrderStatus | None = None,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(_organizer_only),
+) -> list[OrderListItem]:
+    """Orders for all of the organizer's own events. `total` is in kobo."""
+    return [
+        OrderListItem(**_order_fields(order))
+        for order in list_orders(session, current_user, status=status)
+    ]

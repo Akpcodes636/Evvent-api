@@ -2,11 +2,12 @@
 from datetime import datetime
 from uuid import UUID
 
+from sqlalchemy.orm import selectinload
 from sqlmodel import Session, func, select
 
 from admin.schema import DashboardStats, FinanceStats, OrderStats
 from core.exceptions import AppError
-from model.booking import Order, OrderStatus, Payout, PayoutStatus
+from model.booking import Order, OrderStatus, Payment, Payout, PayoutStatus
 from model.event import Event, EventStatus, TicketType
 from model.user import AccountType, User
 
@@ -50,6 +51,24 @@ def _sum_orders(
         query = query.where(Order.event_id.in_(event_ids))
 
     return session.exec(query).one()
+
+
+def _sum_commission(
+    session: Session,
+    event_ids: list[UUID],
+) -> int:
+    """Total platform commission on the completed orders of these events."""
+    if not event_ids:
+        return 0
+
+    return session.exec(
+        select(func.coalesce(func.sum(Payment.admin_commission), 0))
+        .join(Order, Payment.order_id == Order.uuid)
+        .where(
+            Order.event_id.in_(event_ids),
+            Order.status == OrderStatus.completed,
+        )
+    ).one()
 
 
 def get_dashboard_stats(
@@ -188,7 +207,12 @@ def list_orders(
             Order.status == status
         )
 
-    query = query.order_by(
+    # Load related rows up front instead of running extra queries per order
+    query = query.options(
+        selectinload(Order.event),
+        selectinload(Order.user),
+        selectinload(Order.attendees),
+    ).order_by(
         Order.created_at.desc()
     )
 
@@ -216,16 +240,22 @@ def get_finance_stats(
 
     payout_query = select(
         func.coalesce(func.sum(Payout.amount), 0)
-    ).where(
-        Payout.status == PayoutStatus.paid
     )
+    commission = 0
 
-    if user.account_type != AccountType.admin:
+    if user.account_type == AccountType.admin:
         payout_query = payout_query.where(
-            Payout.host_id == user.uuid
+            Payout.status == PayoutStatus.paid
         )
+    else:
+        # An organizer can't withdraw the platform's commission, or money
+        # already set aside for a payout that hasn't been sent yet.
+        payout_query = payout_query.where(
+            Payout.organizer_id == user.uuid
+        )
+        commission = _sum_commission(session, event_ids)
 
-    paid_out = session.exec(payout_query).one()
+    payouts = session.exec(payout_query).one()
 
     if event_ids is not None:
         total_events = len(event_ids)
@@ -236,7 +266,7 @@ def get_finance_stats(
 
     return FinanceStats(
         total_revenue=total_revenue,
-        available_balance=total_revenue - paid_out,
+        available_balance=total_revenue - commission - payouts,
         pending=pending,
         total_events=total_events,
     )
@@ -251,7 +281,7 @@ def list_payouts(
 
     if user.account_type != AccountType.admin:
         query = query.where(
-            Payout.host_id == user.uuid
+            Payout.organizer_id == user.uuid
         )
 
     query = query.order_by(
@@ -284,7 +314,7 @@ def create_payout(
         )
 
     payout = Payout(
-        host_id=host_id,
+        organizer_id=host_id,
         event_id=event_id,
         amount=amount,
     )

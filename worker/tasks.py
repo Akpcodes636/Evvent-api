@@ -10,6 +10,7 @@ import uuid
 
 from sqlmodel import Session, select
 
+from core.config import settings
 from database.session import engine
 from logger import logger
 from utils.email import (
@@ -19,6 +20,7 @@ from utils.email import (
 )
 from utils.qrcode_util import generate_qr_code_base64
 from worker.celery_app import celery_app
+from event.services import complete_past_events
 
 
 # ---------------------------------------------------------------------------
@@ -89,6 +91,13 @@ def task_send_booking_confirmation(self, order_id: str) -> None:
             logger.exception("QR code generation failed for order %s — skipping", order_id)
             qr_code_b64 = None
 
+        # Brevo can't embed images, so its emails load the QR code from this API
+        qr_code_url = (
+            f"{settings.API_PUBLIC_URL.rstrip('/')}/bookings/{order.uuid}/qr.png"
+            if settings.API_PUBLIC_URL
+            else None
+        )
+
         # ── 1. Send one confirmation email per attendee ──────────────────
         recipients = attendees if attendees else None
         if recipients:
@@ -106,6 +115,7 @@ def task_send_booking_confirmation(self, order_id: str) -> None:
                     order_ref=order_ref,
                     all_attendees=all_attendees,
                     qr_code_base64=qr_code_b64,
+                    qr_code_url=qr_code_url,
                     host_name=event.host_name,
                     host_phone=event.host_phone,
                 )
@@ -124,6 +134,7 @@ def task_send_booking_confirmation(self, order_id: str) -> None:
                 order_ref=order_ref,
                 all_attendees=all_attendees,
                 qr_code_base64=qr_code_b64,
+                qr_code_url=qr_code_url,
                 host_name=event.host_name,
                 host_phone=event.host_phone,
             )

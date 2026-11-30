@@ -1,9 +1,10 @@
+import base64
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Request, status
+from fastapi import APIRouter, Depends, Header, Request, Response, status
 from sqlmodel import Session
 
-from auth.dependencies import get_current_user
+from auth.dependencies import get_current_user, require_roles
 from booking.schema import (
     AttendeeDetailResponse,
     BookingCreate,
@@ -29,11 +30,13 @@ from booking.services import (
     pay_booking,
     remove_from_cart,
     update_cart_item,
+    verify_paystack_payment,
     verify_paystack_webhook,
 )
 from database.session import get_session
 from logger import logger
-from model.user import User
+from model.user import AccountType, User
+from utils.qrcode_util import generate_qr_code_base64
 
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
 cart_router = APIRouter(prefix="/cart", tags=["Cart"])
@@ -121,6 +124,21 @@ def get_attendees_endpoint(
     ]
 
 
+@router.get("/{order_id}/qr.png", include_in_schema=False)
+def booking_qr_code_endpoint(order_id: UUID) -> Response:
+    """
+    QR code image for ticket emails. Email apps can't log in, so it is public.
+
+    It only draws the ID already in the URL: it reads no booking data and
+    doesn't reveal whether the booking exists.
+    """
+    return Response(
+        content=base64.b64decode(generate_qr_code_base64(str(order_id))),
+        media_type="image/png",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
+
+
 # ---------------------------------------------------------------------------
 # Payment — Paystack
 # ---------------------------------------------------------------------------
@@ -140,6 +158,24 @@ def paystack_init_endpoint(
     result = initialize_paystack_payment(session, current_user, order_id)
     logger.info("Paystack payment initialized for order %s (ref: %s)", order_id, result["reference"])
     return PaystackInitResponse(**result)
+
+
+@router.post("/paystack/verify/{reference}", response_model=BookingResponse)
+def paystack_verify_endpoint(
+    reference: str,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+) -> BookingResponse:
+    """
+    Confirm a payment with Paystack.
+
+    Call this from the payment callback page with the `reference` Paystack adds
+    to the URL. A paid booking comes back as `completed`; otherwise it stays
+    `pending`.
+    """
+    return BookingResponse.from_order(
+        verify_paystack_payment(session, current_user, reference)
+    )
 
 
 @router.post(
@@ -162,7 +198,7 @@ async def paystack_webhook_endpoint(
 
 
 # ---------------------------------------------------------------------------
-# Payment — manual (legacy / testing)
+# Payment — manual (admin only)
 # ---------------------------------------------------------------------------
 
 @router.post("/{order_id}/pay", response_model=PaymentResponse)
@@ -170,10 +206,16 @@ def pay_booking_endpoint(
     order_id: UUID,
     data: PaymentRequest,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(AccountType.admin)),
 ) -> PaymentResponse:
+    """
+    Record a payment received outside Paystack. Admin only.
+
+    This completes the order without checking any payment, so buyers must
+    never be able to call it. They pay through `/pay/paystack`.
+    """
     order = pay_booking(session, current_user, order_id, **data.model_dump())
-    logger.info("User %s paid for booking %s (manual)", current_user.uuid, order_id)
+    logger.info("Admin %s recorded a manual payment for booking %s", current_user.uuid, order_id)
     return PaymentResponse.model_validate(order.payment)
 
 

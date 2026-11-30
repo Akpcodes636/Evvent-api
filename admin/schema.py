@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from booking.schema import AttendeeDetailResponse
 from model.booking import OrderStatus, PayoutStatus
 from model.event import EventStatus
 from model.user import AccountType
@@ -35,6 +36,12 @@ class OrderListItem(BaseModel):
     date: datetime
 
 
+class AdminOrderListItem(OrderListItem):
+    """An order plus the attendees the buyer bought tickets for."""
+
+    attendees: list[AttendeeDetailResponse]
+
+
 class FinanceStats(BaseModel):
     total_revenue: int
     available_balance: int
@@ -46,7 +53,7 @@ class PayoutListItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     uuid: UUID
-    date: datetime = Field(validation_alias="created_at")
+    date: datetime
     event: str | None = None
     amount: int
     status: PayoutStatus

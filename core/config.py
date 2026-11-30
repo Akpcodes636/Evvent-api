@@ -1,4 +1,6 @@
 from pathlib import Path
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -9,21 +11,38 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRES_DAYS: int = 30
     SMTP_HOST: str = "smtp.gmail.com"
     SMTP_PORT: int = 587
-    SMTP_USERNAME: str
-    SMTP_PASSWORD: str
-    SMTP_FROM_EMAIL: str
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""
     SMTP_FROM_NAME: str = "Evvent"
 
-    MAILJET_APIKEY: str | None = None
-    MAILJET_SECRET_KEY: str | None = None
-    MAILJET_FROM_EMAIL: str = "no-reply@evvent.com"
-    MAILJET_FROM_NAME: str = "Evvent"
+    # Emails go through Brevo when its API key is set, otherwise through SMTP.
+    # The sender must be verified in Brevo.
+    BREVO_API_KEY: str | None = None
+    BREVO_SENDER_EMAIL: str | None = None
+    BREVO_SENDER_NAME: str = "Evvent"
+
+    # Public address of this API, used for the QR code image in Brevo emails,
+    # e.g. https://evvent-api.onrender.com
+    API_PUBLIC_URL: str | None = None
 
     PAYSTACK_SECRET_KEY: str | None = None
     PAYSTACK_BASE_URL: str = "https://tixly-ng.netlify.app/payments"
     FRONTEND_BASE_URL: str = "https://tixly-ng.netlify.app"
 
+    # Page where users choose a new password. "?token=..." is added to it.
+    PASSWORD_RESET_URL: str = "https://tixly-ng.netlify.app/auth/reset-password"
+
     REDIS_URL: str = "redis://localhost:6379/0"
+
+    # "background" sends emails from the web process, so no worker is needed.
+    # "celery" queues them in Redis and needs a running Celery worker.
+    EMAIL_DELIVERY: Literal["background", "celery"] = "background"
+
+    # How often the API checks recent pending orders against Paystack (0 = off),
+    # and how recently an order's payment must have been started to be checked.
+    PAYSTACK_RECONCILE_INTERVAL_SECONDS: int = 300
+    PAYSTACK_RECONCILE_LOOKBACK_HOURS: int = 24
 
     # Fee (in kobo) charged to an organizer to feature their event.
     # Default: ₦5,000 = 500,000 kobo

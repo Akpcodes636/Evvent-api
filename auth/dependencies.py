@@ -27,6 +27,13 @@ def get_current_user(
     return user
 
 
+def require_super_admin(current_user: User = Depends(get_current_user)) -> User:
+    if current_user.account_type != AccountType.admin or not current_user.is_super_admin:
+        logger.warning("User %s denied super admin access", current_user.uuid)
+        raise AppError("Only a super admin can perform this action", status_code=403)
+    return current_user
+
+
 def require_roles(*account_types: AccountType):
     """Return a dependency that only allows users whose account_type is in ``account_types``."""
 

@@ -1,12 +1,12 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlmodel import Session
 
 from auth.dependencies import get_current_user, require_roles
 from auth.schema import (
-    AdminRegisterRequest, BankDetailsRequest, ChangePasswordRequest,
+    AdminRegisterRequest, BankDetailsRequest, BankOption, ChangePasswordRequest,
     ForgotPasswordRequest, ForgotPasswordResponse, LoginRequest, LoginResponse,
     MessageResponse, RefreshTokenRequest, RegisterRequest, ResetPasswordRequest,
-    UpdatePreferencesRequest, UpdateProfileRequest, UserResponse,
+    ResolvedBankAccount, UpdatePreferencesRequest, UpdateProfileRequest, UserResponse,
 )
 from auth.services import (
     authenticate_user, bootstrap_admin, change_password, create_refresh_token, create_reset_token,
@@ -21,6 +21,8 @@ from event.services import get_user_category_preferences, set_user_category_pref
 from logger import logger
 from model.user import AccountType, User
 from utils.email import send_password_reset_email, send_password_reset_success_email
+from utils.paystack import list_banks, resolve_account
+from worker.dispatch import dispatch_email
 from worker.tasks import task_send_welcome_email
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -37,7 +39,7 @@ def register(
     session: Session = Depends(get_session),
 ) -> UserResponse:
     user = register_user(session, **data.model_dump())
-    task_send_welcome_email.delay(user.email, user.first_name)
+    dispatch_email(task_send_welcome_email, user.email, user.first_name)
     logger.info("Registered new user %s (%s) — welcome email queued", user.uuid, user.email)
     return UserResponse.model_validate(user)
 
@@ -104,6 +106,22 @@ def update_current_user_password(
     change_password(session, current_user, **data.model_dump())
     logger.info("User %s changed their password", current_user.uuid)
     return MessageResponse(message="Password updated successfully")
+
+
+@router.get("/me/bank-details/banks", response_model=list[BankOption])
+def list_bank_options(_: User = Depends(get_current_user)) -> list[BankOption]:
+    """Banks for the dropdown. Show `name` and submit `code`."""
+    return [BankOption(**bank) for bank in list_banks()]
+
+
+# POST rather than GET, so account numbers stay out of URLs and access logs.
+@router.post("/me/bank-details/resolve", response_model=ResolvedBankAccount)
+def resolve_bank_account(
+    data: BankDetailsRequest,
+    _: User = Depends(get_current_user),
+) -> ResolvedBankAccount:
+    """Return the account holder's name for the user to confirm. Saves nothing."""
+    return ResolvedBankAccount(**resolve_account(data.bank_account_number, data.bank_code))
 
 
 @router.patch("/me/bank-details", response_model=UserResponse)

@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import Enum
 import uuid
 
-from sqlalchemy import Column, DateTime, Enum as SqlEnum, String
+from sqlalchemy import Boolean, Column, DateTime, Enum as SqlEnum, String, false
 from sqlmodel import Field, SQLModel
 
 
@@ -23,10 +23,16 @@ class User(SQLModel, table=True):
         default=AccountType.individual,
         sa_column=Column(SqlEnum(AccountType, name="account_type_enum"), nullable=False, index=True),
     )
+    is_super_admin: bool = Field(
+        default=False,
+        sa_column=Column(Boolean, nullable=False, server_default=false()),
+    )
     phone: str | None = Field(default=None, max_length=32)
     organization: str | None = Field(default=None, max_length=200)
     bank_name: str | None = Field(default=None, max_length=100)
+    bank_code: str | None = Field(default=None, max_length=20)
     bank_account_number: str | None = Field(default=None, max_length=34)
+    bank_account_name: str | None = Field(default=None, max_length=200)
     password_hash: str = Field(exclude=True, max_length=512)
     created_at: datetime = Field(
         default_factory=datetime.utcnow,

@@ -1,7 +1,7 @@
 import hashlib
 import hmac
 import uuid as _uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import httpx
 from sqlmodel import Session, select
@@ -9,9 +9,13 @@ from sqlmodel import Session, select
 from booking.schema import AttendeeDetailCreate, CartAttendee, CartItemCreate, CartItemUpdate
 from core.config import settings
 from core.exceptions import AppError
+from database.session import engine
+from logger import logger
 from model.booking import AttendeeDetail, Cart, Order, OrderStatus, Payment, PaymentStatus
 from model.event import Event, EventStatus, TicketType
 from model.user import AccountType, User
+from utils.paystack import fetch_transaction
+from worker.dispatch import dispatch_email
 from worker.tasks import task_send_booking_confirmation
 
 
@@ -128,7 +132,7 @@ def create_booking(
         )
         session.commit()
         session.refresh(order)
-        task_send_booking_confirmation.delay(str(order.uuid))
+        dispatch_email(task_send_booking_confirmation, str(order.uuid))
 
     return order
 
@@ -190,7 +194,7 @@ def cancel_booking(session: Session, user: User, order_id: _uuid.UUID) -> Order:
 
 
 # ---------------------------------------------------------------------------
-# Manual payment (kept for backward compat / testing)
+# Manual payment (the endpoint is admin only)
 # ---------------------------------------------------------------------------
 
 def pay_booking(
@@ -232,7 +236,7 @@ def pay_booking(
     )
     session.commit()
     session.refresh(order)
-    task_send_booking_confirmation.delay(str(order.uuid))
+    dispatch_email(task_send_booking_confirmation, str(order.uuid))
     return order
 
 
@@ -269,6 +273,17 @@ def initialize_paystack_payment(
             status_code=400,
         )
 
+    # On a retry, make sure the earlier attempt wasn't already paid before
+    # sending the buyer to a new checkout.
+    if order.paystack_reference:
+        reconcile_reference(session, order.paystack_reference)
+        session.refresh(order)
+        if order.status != OrderStatus.pending:
+            raise AppError(
+                f"This booking is already '{order.status.value}'",
+                status_code=409,
+            )
+
     # Determine the primary attendee (first ticket) for Paystack metadata
     primary_attendee = next(
         (a for a in session.exec(
@@ -289,7 +304,9 @@ def initialize_paystack_payment(
     payload = {
         "email": email,
         "amount": order.total_amount,  # already in kobo
-        "reference": f"EVVENT-{order.uuid}",
+        "currency": "NGN",
+        # Paystack rejects reused references, so each attempt needs its own
+        "reference": f"EVVENT-{order.uuid}-{_uuid.uuid4().hex[:8]}",
         "metadata": {
             "order_id": str(order.uuid),
             "customer_name": customer_name,
@@ -400,26 +417,92 @@ def verify_paystack_webhook(session: Session, payload: bytes, signature: str) ->
     if _handle_feature_payment(session, reference):
         return
 
-    order = session.exec(
-        select(Order).where(Order.paystack_reference == reference)
-    ).first()
+    _fulfil_paystack_order(session, body["data"])
 
+
+def _find_paystack_order_id(session: Session, reference: str) -> _uuid.UUID | None:
+    """
+    Find the order a Paystack reference pays for.
+
+    Falls back to the order ID inside "EVVENT-<order id>[-<attempt>]", because a
+    retry replaces the stored reference while the earlier checkout can still be paid.
+    """
+    order_id = session.exec(
+        select(Order.uuid).where(Order.paystack_reference == reference)
+    ).first()
+    if order_id or not reference.startswith("EVVENT-"):
+        return order_id
+
+    try:
+        return _uuid.UUID(reference.removeprefix("EVVENT-")[:36])
+    except ValueError:
+        return None
+
+
+def _fulfil_paystack_order(session: Session, transaction: dict) -> Order | None:
+    """
+    Complete the order paid for by *transaction*.
+
+    *transaction* must come from a signed webhook or Paystack's verify API.
+    The webhook, the verify endpoint and the periodic check can all run at
+    once, so the order is locked and only completed (and emailed) once.
+    """
+    if transaction.get("status") != "success":
+        return None
+
+    order_id = _find_paystack_order_id(session, transaction.get("reference") or "")
+    if not order_id:
+        # Unknown reference — may belong to another service
+        return None
+
+    order = session.exec(
+        select(Order)
+        .where(Order.uuid == order_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
     if not order:
-        # Unknown reference — ignore silently (may belong to another service)
-        return
+        return None
+
+    reference = transaction["reference"]
 
     if order.status != OrderStatus.pending:
-        # Already processed (duplicate webhook delivery)
-        return
+        if not order.payment or order.payment.reference != reference:
+            logger.error(
+                "Paystack payment %s succeeded but order %s is already %s; a refund may be due",
+                reference, order.uuid, order.status.value,
+            )
+        session.commit()  # release the lock
+        return order
 
-    ticket_type = order.ticket_type
+    if (
+        transaction.get("amount") != order.total_amount
+        or transaction.get("currency") != "NGN"
+    ):
+        logger.error(
+            "Paystack payment %s does not match the amount or currency of order %s",
+            reference, order.uuid,
+        )
+        session.commit()
+        return order
+
+    ticket_type = session.exec(
+        select(TicketType)
+        .where(TicketType.uuid == order.ticket_type_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one()
     available = ticket_type.total_quantity - ticket_type.sold_quantity
     if order.quantity > available:
         # Edge case: tickets sold out between init and confirmation
+        logger.error(
+            "Order %s was paid (%s) after tickets sold out; a refund is due",
+            order.uuid, reference,
+        )
         order.status = OrderStatus.cancelled
         session.add(order)
         session.commit()
-        return
+        return order
 
     ticket_type.sold_quantity += order.quantity
     order.status = OrderStatus.completed
@@ -437,7 +520,66 @@ def verify_paystack_webhook(session: Session, payload: bytes, signature: str) ->
         )
     )
     session.commit()
-    task_send_booking_confirmation.delay(str(order.uuid))
+    dispatch_email(task_send_booking_confirmation, str(order.uuid))
+    return order
+
+
+def verify_paystack_payment(session: Session, user: User, reference: str) -> Order:
+    """
+    Check a payment with Paystack and complete its order if it was paid.
+
+    Called by the frontend when Paystack redirects the buyer back, so
+    confirmation does not depend on the webhook.
+    """
+    order_id = _find_paystack_order_id(session, reference)
+    if not order_id:
+        raise AppError("Payment not found", status_code=404)
+
+    order = get_booking(session, user, order_id)  # permission check
+    if order.status == OrderStatus.pending:
+        reconcile_reference(session, reference)
+        session.refresh(order)
+    return order
+
+
+def pending_paystack_references(
+    session: Session, *, since: datetime | None = None
+) -> list[str]:
+    """Return references of pending orders, optionally only those updated after *since*."""
+    query = select(Order.paystack_reference).where(
+        Order.status == OrderStatus.pending,
+        Order.paystack_reference.is_not(None),
+    )
+    if since is not None:
+        query = query.where(Order.updated_at >= since)
+    return list(session.exec(query.order_by(Order.created_at)).all())
+
+
+def reconcile_reference(session: Session, reference: str) -> str:
+    """Check one reference with Paystack, complete its order if paid, and return the outcome."""
+    transaction = fetch_transaction(reference)
+    if not transaction:
+        return "not found on Paystack"
+    if transaction.get("status") != "success":
+        return f"not paid ({transaction.get('status')})"
+    order = _fulfil_paystack_order(session, transaction)
+    return order.status.value if order else "no matching order"
+
+
+def reconcile_recent_orders() -> None:
+    """Complete recent orders that were paid but whose webhook never arrived."""
+    since = datetime.utcnow() - timedelta(hours=settings.PAYSTACK_RECONCILE_LOOKBACK_HOURS)
+    with Session(engine) as session:
+        references = pending_paystack_references(session, since=since)
+
+    for reference in references:
+        try:
+            with Session(engine) as session:
+                outcome = reconcile_reference(session, reference)
+            if outcome == OrderStatus.completed.value:
+                logger.info("Completed paid order for %s without a webhook", reference)
+        except Exception:
+            logger.exception("Could not check Paystack payment %s", reference)
 
 
 # ---------------------------------------------------------------------------

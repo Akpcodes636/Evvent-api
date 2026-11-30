@@ -18,6 +18,7 @@ from model.user import (
     RefreshToken,
     User,
 )
+from utils.paystack import resolve_account
 
 
 def _hash_password(
@@ -70,6 +71,7 @@ def register_user(
     account_type: AccountType = AccountType.individual,
     organization: str | None = None,
     category_ids: list[UUID] | None = None,
+    is_super_admin: bool = False,
 ) -> User:
     email = email.lower()
 
@@ -94,6 +96,7 @@ def register_user(
         last_name=last_name,
         phone=phone,
         account_type=account_type,
+        is_super_admin=is_super_admin,
         organization=organization,
         password_hash=_hash_password(password),
     )
@@ -148,6 +151,7 @@ def bootstrap_admin(
         phone=phone,
         password=password,
         account_type=AccountType.admin,
+        is_super_admin=True,
     )
 
 
@@ -347,15 +351,63 @@ def change_password(
     session.commit()
 
 
+def list_admins(session: Session) -> list[User]:
+    return list(
+        session.exec(
+            select(User)
+            .where(User.account_type == AccountType.admin)
+            .order_by(User.created_at)
+        ).all()
+    )
+
+
+def set_admin_password(
+    session: Session,
+    admin_id: UUID,
+    *,
+    new_password: str,
+) -> User:
+    """
+    Set another admin's password and revoke their refresh tokens.
+
+    Super admins' passwords can't be set this way: they change their own,
+    which requires the current password.
+    """
+    admin = session.get(User, admin_id)
+
+    if not admin or admin.account_type != AccountType.admin:
+        raise AppError("Admin not found", status_code=404)
+
+    if admin.is_super_admin:
+        raise AppError(
+            "A super admin's password can only be changed by that super admin.",
+            status_code=403,
+        )
+
+    admin.password_hash = _hash_password(new_password)
+    admin.updated_at = datetime.utcnow()
+    session.add(admin)
+    _revoke_user_refresh_tokens(session, admin)
+    session.commit()
+    session.refresh(admin)
+
+    return admin
+
+
 def update_bank_details(
     session: Session,
     user: User,
     *,
-    bank_name: str,
+    bank_code: str,
     bank_account_number: str,
 ) -> User:
-    user.bank_name = bank_name
-    user.bank_account_number = bank_account_number
+    """Save a bank account, using the bank and account names Paystack returns."""
+    account = resolve_account(bank_account_number, bank_code)
+
+    user.bank_name = account["bank_name"]
+    user.bank_code = account["bank_code"]
+    user.bank_account_number = account["bank_account_number"]
+    user.bank_account_name = account["bank_account_name"]
     user.updated_at = datetime.utcnow()
 
     session.add(user)
