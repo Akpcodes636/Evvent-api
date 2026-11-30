@@ -294,12 +294,12 @@ def _render_forgot_password_email(
             f"The link expires in {int(expires_minutes)} minutes."
         )
         + _button("Reset password", reset_link)
-        + _p("Or use this reset code:", center=True)
-        + _panel(
-            f'<div style="font-family:{MONO};font-size:15px;line-height:22px;font-weight:600;'
-            f'word-break:break-all;color:{BRAND};text-align:center;">{_e(reset_token)}</div>',
-            padding="28px 16px",
-        )
+        # + _p("Or use this reset code:", center=True)
+        # + _panel(
+        #     f'<div style="font-family:{MONO};font-size:15px;line-height:22px;font-weight:600;'
+        #     f'word-break:break-all;color:{BRAND};text-align:center;">{_e(reset_token)}</div>',
+        #     padding="28px 16px",
+        # )
         + _divider()
         + _note("Didn't request this? You can safely ignore this email. Your password will not change.")
     )
