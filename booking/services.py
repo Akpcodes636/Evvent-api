@@ -16,7 +16,7 @@ from model.event import Event, EventStatus, TicketType
 from model.user import AccountType, User
 from utils.paystack import fetch_transaction
 from worker.dispatch import dispatch_email
-from worker.tasks import task_send_booking_confirmation
+from worker.tasks import task_send_booking_confirmation, task_send_booking_received
 
 
 def _calc_admin_commission(amount: int) -> int:
@@ -133,6 +133,9 @@ def create_booking(
         session.commit()
         session.refresh(order)
         dispatch_email(task_send_booking_confirmation, str(order.uuid))
+    else:
+        # The QR ticket is only emailed once payment is confirmed
+        dispatch_email(task_send_booking_received, str(order.uuid))
 
     return order
 

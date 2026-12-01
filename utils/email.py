@@ -451,6 +451,69 @@ def _render_booking_confirmation_email(
 
 
 # ---------------------------------------------------------------------------
+# Booking received (awaiting payment)
+# ---------------------------------------------------------------------------
+
+def _render_booking_received_email(
+    *,
+    buyer_name: str,
+    event_title: str,
+    event_date: str,
+    event_location: str,
+    ticket_type_name: str,
+    quantity: int,
+    total_amount: int,  # in kobo
+    order_ref: str,
+) -> tuple[str, str, str]:
+    subject = f"Booking received for {event_title} - payment needed"
+    amount_display = f"₦{total_amount / 100:,.2f}"
+    next_step = (
+        "Your tickets are not reserved until you pay. If you have already paid, "
+        "there is nothing more to do. We will email the tickets to each attendee "
+        "once your payment is confirmed."
+    )
+
+    text_body = (
+        f"Hi {buyer_name},\n\n"
+        f"We have received your booking for '{event_title}'. It is awaiting payment.\n\n"
+        f"Booking Ref: {order_ref}\n"
+        f"Date: {event_date}\n"
+        f"Location: {event_location}\n"
+        f"Ticket: {ticket_type_name} x {quantity}\n"
+        f"Total: {amount_display}\n\n"
+        f"{next_step}\n\n"
+        "The Evvent Team"
+    )
+
+    body_html = (
+        _heading("We've got your booking.")
+        + _lead(
+            f"Hi {_e(buyer_name)}, your booking for <strong>{_e(event_title)}</strong> "
+            "is awaiting payment."
+        )
+        + _label("Booking details")
+        + _rows([
+            ("Booking reference", _e(order_ref)),
+            ("Date &amp; time", _e(event_date)),
+            ("Location", _e(event_location)),
+            ("Ticket", f"{_e(ticket_type_name)} &times; {int(quantity)}"),
+            ("Total", amount_display),
+        ])
+        + _divider()
+        + _note(next_step)
+    )
+
+    return subject, text_body, _wrap(body_html, preheader=f"Booking {order_ref} is awaiting payment.")
+
+
+def send_booking_received_email(*, to_email: str, buyer_name: str, **details) -> None:
+    subject, text_body, html_body = _render_booking_received_email(
+        buyer_name=buyer_name, **details
+    )
+    _send(to_email, buyer_name, subject, text_body, html_body, log_label="booking received email")
+
+
+# ---------------------------------------------------------------------------
 # Organizer booking notification
 # ---------------------------------------------------------------------------
 

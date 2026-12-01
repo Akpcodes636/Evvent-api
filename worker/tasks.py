@@ -1,8 +1,9 @@
 """
-Celery background tasks for sending emails.
+Background email tasks, plus the Celery job that completes past events.
 
-To start the worker:
-    celery -A worker.celery_app worker --loglevel=info
+The email tasks are plain functions run by worker.dispatch; they don't use
+Celery. Only the past-events job needs the worker and its beat scheduler:
+    celery -A worker.celery_app worker --beat --loglevel=info
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from database.session import engine
 from logger import logger
 from utils.email import (
     send_booking_confirmation_email,
+    send_booking_received_email,
     send_organizer_booking_notification_email,
     send_welcome_email,
 )
@@ -27,23 +29,55 @@ from event.services import complete_past_events
 # Welcome / invite email
 # ---------------------------------------------------------------------------
 
-@celery_app.task(name="tasks.send_welcome_email", bind=True, max_retries=3, default_retry_delay=60)
-def task_send_welcome_email(self, to_email: str, first_name: str) -> None:
+def task_send_welcome_email(to_email: str, first_name: str) -> None:
     """Send a welcome/invite email to a newly registered user."""
     try:
         send_welcome_email(to_email=to_email, first_name=first_name)
         logger.info("Welcome email dispatched to %s", to_email)
-    except Exception as exc:
-        logger.exception("Welcome email failed for %s, retrying…", to_email)
-        raise self.retry(exc=exc)
+    except Exception:
+        logger.exception("Welcome email failed for %s", to_email)
+        raise  # dispatch_email retries
+
+
+# ---------------------------------------------------------------------------
+# Booking received email (paid bookings, before payment)
+# ---------------------------------------------------------------------------
+
+def task_send_booking_received(order_id: str) -> None:
+    """Tell the buyer their paid booking was received and is awaiting payment."""
+    from model.booking import Order, OrderStatus
+
+    try:
+        with Session(engine) as session:
+            order = session.get(Order, uuid.UUID(order_id))
+            if not order:
+                logger.warning("task_send_booking_received: order %s not found", order_id)
+                return
+            if order.status != OrderStatus.pending:
+                # Already paid or cancelled, so asking for payment would be wrong
+                return
+
+            send_booking_received_email(
+                to_email=order.user.email,
+                buyer_name=f"{order.user.first_name} {order.user.last_name}".strip(),
+                event_title=order.event.title,
+                event_date=order.event.event_date.strftime("%A, %B %-d %Y · %I:%M %p"),
+                event_location=order.event.location,
+                ticket_type_name=order.ticket_type.name,
+                quantity=order.quantity,
+                total_amount=order.total_amount,
+                order_ref=str(order.uuid).upper()[:8],
+            )
+    except Exception:
+        logger.exception("Booking received email failed for order %s", order_id)
+        raise  # dispatch_email retries
 
 
 # ---------------------------------------------------------------------------
 # Booking confirmation email (attendees + organizer)
 # ---------------------------------------------------------------------------
 
-@celery_app.task(name="tasks.send_booking_confirmation", bind=True, max_retries=3, default_retry_delay=60)
-def task_send_booking_confirmation(self, order_id: str) -> None:
+def task_send_booking_confirmation(order_id: str) -> None:
     """
     Fetch order details from the database and:
     1. Send a personalised confirmation email (with QR code) to every attendee.
@@ -164,9 +198,9 @@ def task_send_booking_confirmation(self, order_id: str) -> None:
             len(all_attendees) or 1,
         )
 
-    except Exception as exc:
-        logger.exception("Booking confirmation email failed for order %s, retrying…", order_id)
-        raise self.retry(exc=exc)
+    except Exception:
+        logger.exception("Booking confirmation email failed for order %s", order_id)
+        raise  # dispatch_email retries
 
 
 # ---------------------------------------------------------------------------

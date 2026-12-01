@@ -1,5 +1,4 @@
 from pathlib import Path
-from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -33,11 +32,8 @@ class Settings(BaseSettings):
     # Page where users choose a new password. "?token=..." is added to it.
     PASSWORD_RESET_URL: str = "https://tixly-ng.netlify.app/auth/reset-password"
 
+    # Only used by the Celery job that completes past events, not for emails.
     REDIS_URL: str = "redis://localhost:6379/0"
-
-    # "background" sends emails from the web process, so no worker is needed.
-    # "celery" queues them in Redis and needs a running Celery worker.
-    EMAIL_DELIVERY: Literal["background", "celery"] = "background"
 
     # How often the API checks recent pending orders against Paystack (0 = off),
     # and how recently an order's payment must have been started to be checked.
