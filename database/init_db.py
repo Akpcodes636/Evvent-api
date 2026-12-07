@@ -2,6 +2,7 @@ from sqlmodel import SQLModel
 
 from database.session import engine
 from model.booking import AttendeeDetail, Order, Payment, Payout
+from model.contact import ContactMessage
 from model.event import Category, Event, EventCategoryLink, EventImage, TicketType, UserCategoryPreference
 from model.user import PasswordResetToken, RefreshToken, User
 

@@ -16,6 +16,7 @@ from admin.controller import organizer_router, router as admin_router
 from auth.controller import router as auth_router
 from booking.controller import cart_router, router as booking_router
 from booking.services import reconcile_recent_orders
+from contact.controller import admin_router as admin_messages_router, router as contact_router
 from core.config import settings
 from core.exceptions import AppError
 from event.controller import categories_router, router as event_router
@@ -105,6 +106,8 @@ app.include_router(booking_router)
 app.include_router(cart_router)
 app.include_router(admin_router)
 app.include_router(organizer_router)
+app.include_router(contact_router)
+app.include_router(admin_messages_router)
 
 
 @app.get("/")

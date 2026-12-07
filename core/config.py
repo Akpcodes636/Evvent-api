@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     PAYSTACK_BASE_URL: str = "https://tixly-ng.netlify.app/payments"
     FRONTEND_BASE_URL: str = "https://tixly-ng.netlify.app"
 
+    # Inbox that receives "Send us a message" contact form submissions.
+    # Falls back to the Brevo/SMTP sender address when unset.
+    CONTACT_INBOX_EMAIL: str | None = None
+
     # Page where users choose a new password. "?token=..." is added to it.
     PASSWORD_RESET_URL: str = "https://tixly-ng.netlify.app/auth/reset-password"
 

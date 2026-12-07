@@ -16,6 +16,7 @@ from database.session import engine
 from logger import logger
 from utils.email import (
     send_booking_confirmation_email,
+    send_contact_message_email,
     send_booking_received_email,
     send_organizer_booking_notification_email,
     send_welcome_email,
@@ -201,6 +202,31 @@ def task_send_booking_confirmation(order_id: str) -> None:
 
     except Exception:
         logger.exception("Booking confirmation email failed for order %s", order_id)
+        raise  # dispatch_email retries
+
+
+# ---------------------------------------------------------------------------
+# Contact form message (to the support inbox)
+# ---------------------------------------------------------------------------
+
+def task_send_contact_message(
+    inbox_email: str,
+    sender_name: str,
+    sender_email: str,
+    topic: str | None,
+    message: str,
+) -> None:
+    """Forward a contact form submission to the support inbox."""
+    try:
+        send_contact_message_email(
+            inbox_email=inbox_email,
+            sender_name=sender_name,
+            sender_email=sender_email,
+            topic=topic,
+            message=message,
+        )
+    except Exception:
+        logger.exception("Contact message from %s failed", sender_email)
         raise  # dispatch_email retries
 
 

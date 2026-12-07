@@ -770,6 +770,68 @@ def send_organizer_booking_notification_email(
 
 
 # ---------------------------------------------------------------------------
+# Contact form message (sent to the support inbox)
+# ---------------------------------------------------------------------------
+
+def _render_contact_message_email(
+    *,
+    sender_name: str,
+    sender_email: str,
+    topic: str | None,
+    message: str,
+) -> tuple[str, str, str]:
+    topic_display = topic or "General enquiry"
+    subject = f"[Contact] {topic_display} from {sender_name}"
+
+    text_body = (
+        f"New message from the contact form.\n\n"
+        f"Name: {sender_name}\n"
+        f"Email: {sender_email}\n"
+        f"Topic: {topic_display}\n\n"
+        f"{message}\n\n"
+        "Reply to this email to answer them directly."
+    )
+
+    message_html = _e(message).replace("\n", "<br />")
+    body_html = (
+        _heading("New contact message")
+        + _lead("Someone sent a message through the contact form. Reply to this email to answer them directly.")
+        + _label("From")
+        + _rows([
+            ("Name", _e(sender_name)),
+            ("Email", f'<a href="mailto:{_e(sender_email)}" style="color:{BLUE};">{_e(sender_email)}</a>'),
+            ("Topic", _e(topic_display)),
+        ])
+        + _divider()
+        + _label("Message")
+        + _panel(
+            f'<div style="font-family:{FONT};font-size:15px;line-height:23px;color:{INK};'
+            f'word-break:break-word;">{message_html}</div>',
+            padding="20px 22px",
+        )
+    )
+    return subject, text_body, _wrap(body_html, preheader=f"{sender_name}: {message[:90]}")
+
+
+def send_contact_message_email(
+    *,
+    inbox_email: str,
+    sender_name: str,
+    sender_email: str,
+    topic: str | None,
+    message: str,
+) -> None:
+    subject, text_body, html_body = _render_contact_message_email(
+        sender_name=sender_name, sender_email=sender_email, topic=topic, message=message,
+    )
+    _send(
+        inbox_email, "Support", subject, text_body, html_body,
+        log_label="contact message email",
+        reply_to=(sender_name, sender_email),
+    )
+
+
+# ---------------------------------------------------------------------------
 # sender
 # ---------------------------------------------------------------------------
 
@@ -783,6 +845,7 @@ def _send_via_brevo(
     log_label: str,
     inline_images: dict[str, bytes] | None,
     image_urls: dict[str, str] | None,
+    reply_to: tuple[str, str] | None = None,
 ) -> None:
     """
     Send through Brevo's HTTPS API, which works on hosts that block SMTP ports.
@@ -820,6 +883,8 @@ def _send_via_brevo(
     }
     if attachments:
         payload["attachment"] = attachments
+    if reply_to:
+        payload["replyTo"] = {"name": reply_to[0], "email": reply_to[1]}
 
     try:
         resp = httpx.post(
@@ -849,6 +914,7 @@ def _send(
     log_label: str,
     inline_images: dict[str, bytes] | None = None,
     image_urls: dict[str, str] | None = None,
+    reply_to: tuple[str, str] | None = None,
 ) -> None:
     """
     Send an email via Brevo when its API key is set, otherwise via SMTP.
@@ -864,6 +930,7 @@ def _send(
         _send_via_brevo(
             to_email, to_name, subject, text_body, html_body,
             log_label=log_label, inline_images=inline_images, image_urls=image_urls,
+            reply_to=reply_to,
         )
         return
 
@@ -899,6 +966,9 @@ def _send(
         message["To"] = to_addr
         message.set_content(text_body)
         message.add_alternative(html_body, subtype="html")
+
+    if reply_to:
+        message["Reply-To"] = formataddr(reply_to)
 
     try:
         with smtplib.SMTP(
