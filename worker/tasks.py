@@ -135,8 +135,9 @@ def task_send_booking_confirmation(order_id: str) -> None:
         # ── 1. Send one confirmation email per attendee ──────────────────
         recipients = attendees if attendees else None
         if recipients:
-            for attendee in recipients:
+            for ticket_number, attendee in enumerate(recipients, start=1):
                 send_booking_confirmation_email(
+                    ticket_number=ticket_number,
                     to_email=attendee.email,
                     attendee_name=f"{attendee.first_name} {attendee.last_name}".strip(),
                     event_title=event.title,

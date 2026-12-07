@@ -333,15 +333,21 @@ def _render_password_reset_success_email(first_name: str) -> tuple[str, str, str
     return subject, text_body, _wrap(body_html, preheader="Your Evvent password was updated.")
 
 
-def _qr_block(cid: str = "evvent_qr") -> str:
-    """Centred QR code image block. References the image by CID (inline attachment)."""
+# ---------------------------------------------------------------------------
+# Booking confirmation (ticket) email
+# ---------------------------------------------------------------------------
+
+_T_FONT = "'Segoe UI',Helvetica,Arial,sans-serif"
+
+
+def _ticket_cell(label: str, value_html: str, *, side: str) -> str:
+    """One half-width detail cell in the ticket card (side: 'left' or 'right')."""
+    pad = "16px 12px 16px 0" if side == "left" else "16px 0 16px 12px"
     return (
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">'
-        f'<tr><td align="center" style="padding:24px 0;">'
-        f'<img src="cid:{cid}" width="160" height="160" '
-        f'alt="Ticket QR Code" style="display:block;border:0;border-radius:8px;" />'
-        f'<div style="margin-top:8px;font-family:{FONT};font-size:11px;color:{LIGHT};">Scan at the entrance</div>'
-        "</td></tr></table>"
+        f'<td class="stack" width="50%" valign="top" style="border-top:1px solid #dbe6ee; padding:{pad};">'
+        f'<p style="margin:0 0 4px 0; font-family:{_T_FONT}; font-size:12px; color:#5b7083;">{label}</p>'
+        f'<p style="margin:0; font-family:{_T_FONT}; font-size:16px; font-weight:600; color:#10324a;">{value_html}</p>'
+        "</td>"
     )
 
 
@@ -360,12 +366,21 @@ def _render_booking_confirmation_email(
     qr_code_base64: str | None = None,
     host_name: str | None = None,
     host_phone: str | None = None,
+    ticket_number: int | None = None,
+    booking_url: str | None = None,
 ) -> tuple[str, str, str]:
-    subject = f"You're going to {event_title}"
+    subject = f"Your ticket for {event_title}"
 
+    quantity = max(int(quantity), 1)
+    ticket_number = ticket_number or 1
     is_free = total_amount == 0
-    amount_display = "Free" if is_free else f"₦{total_amount / 100:,.2f}"
-    ticket_word = "ticket" if quantity == 1 else "tickets"
+    price_display = "Free" if is_free else f"₦{total_amount / quantity / 100:,.2f}"
+
+    # event_date arrives as "Saturday, November 7 2026 · 10:00 AM"
+    date_part, _, time_part = event_date.partition(" · ")
+    time_part = time_part or "See event page"
+    if event_duration:
+        time_part = f"{time_part} ({event_duration})"
 
     contact_text = (
         f"{host_name} · {host_phone}" if host_name and host_phone else host_phone
@@ -373,81 +388,225 @@ def _render_booking_confirmation_email(
 
     text_body = (
         f"Hi {attendee_name},\n\n"
-        f"Your booking for '{event_title}' is confirmed.\n\n"
-        f"Booking Ref: {order_ref}\n"
-        f"Date: {event_date}\n"
+        f"Your ticket for '{event_title}' is confirmed.\n\n"
+        f"Ticket {ticket_number} of {quantity}\n"
+        f"Ref: {order_ref}\n"
+        f"Date: {date_part}\n"
+        f"Time: {time_part}\n"
         f"Location: {event_location}\n"
-        f"Duration: {event_duration}\n"
-        f"Ticket: {ticket_type_name} x {quantity}\n"
-        f"Total: {amount_display}\n"
+        f"Ticket type: {ticket_type_name}\n"
+        f"Price: {price_display}\n"
         + (f"Organizer contact: {contact_text}\n" if host_phone else "")
+        + (f"View your booking: {booking_url}\n" if booking_url else "")
         + "\n"
-        "Show your QR code or booking reference at the entrance.\n\n"
-        "See you there,\nThe Evvent Team"
+        "Show the QR code in this email (or your booking reference) at the entrance.\n\n"
+        "See you there,\nThe Tixly Team"
     )
 
-    total_html = (
-        f'<span style="color:{GREEN};font-weight:600;">Free</span>'
-        if is_free
-        else f'<span style="font-weight:600;">{amount_display}</span>'
-    )
-
-    details = _rows([
-        ("Date &amp; time", _e(event_date)),
-        ("Location", _e(event_location)),
-        ("Duration", _e(event_duration)),
-        ("Ticket", f"{_e(ticket_type_name)} &times; {int(quantity)}"),
-        ("Total", total_html),
-        *(
-            [(
-                "Organizer contact",
-                (f"{_e(host_name)} &middot; " if host_name else "")
-                + f'<a href="tel:{_e(host_phone.replace(" ", ""))}" '
-                f'style="color:{INK};">{_e(host_phone)}</a>',
-            )]
-            if host_phone
-            else []
-        ),
-    ])
-
-    attendees = _rows([
-        (
-            f'<span style="color:{INK};font-weight:500;">{_e(att.get("name", ""))}</span>',
-            f'<span style="color:{GREY};font-weight:400;">{_e(att.get("email", ""))}</span>',
+    organizer_row = ""
+    if host_phone:
+        organizer_row = (
+            '<tr><td colspan="2" style="border-top:1px solid #dbe6ee; padding:16px 0 20px 0;">'
+            f'<p style="margin:0 0 4px 0; font-family:{_T_FONT}; font-size:12px; color:#5b7083;">Organizer contact</p>'
+            f'<p style="margin:0; font-family:{_T_FONT}; font-size:16px; font-weight:600; color:#10324a;">'
+            + (f"{_e(host_name)} &middot; " if host_name else "")
+            + f'<a href="tel:{_e(host_phone.replace(" ", ""))}" style="color:#10324a;">{_e(host_phone)}</a>'
+            "</p></td></tr>"
         )
-        for att in all_attendees
-    ])
 
-    qr_section = (
-        _divider()
-        + _label("Your ticket QR code")
-        + _qr_block()
-        if qr_code_base64
-        else ""
+    qr_section = ""
+    if qr_code_base64:
+        # Keep the <img src="cid:evvent_qr" prefix on one line: the Brevo sender
+        # rewrites it to the public QR URL (or a fallback note).
+        qr_section = f"""
+          <tr>
+            <td bgcolor="#ffffff" class="px" align="center" style="background-color:#ffffff; padding:32px 40px 8px 40px;">
+              <p style="margin:0 0 4px 0; font-family:{_T_FONT}; font-size:16px; font-weight:700; color:#10324a;">Scan at the entrance</p>
+              <p style="margin:0 0 20px 0; font-family:{_T_FONT}; font-size:14px; line-height:20px; color:#5b7083;">Hold your screen up or show a printout. Brighten your screen if needed.</p>
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border:2px dashed #1c8cc8; border-radius:16px; background-color:#ffffff;">
+                <tr>
+                  <td align="center" style="padding:16px;">
+                    <img src="cid:evvent_qr" class="qr-img" width="200" height="200" alt="Your entry QR code" style="display:block; width:200px; height:200px; background-color:#f6fafd;" />
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:16px 0 0 0; font-family:'Courier New',Courier,monospace; font-size:12px; letter-spacing:0.5px; color:#5b7083; word-break:break-all;">Ref: {_e(order_ref)}</p>
+            </td>
+          </tr>"""
+    else:
+        qr_section = f"""
+          <tr>
+            <td bgcolor="#ffffff" class="px" align="center" style="background-color:#ffffff; padding:32px 40px 8px 40px;">
+              <p style="margin:0 0 4px 0; font-family:{_T_FONT}; font-size:16px; font-weight:700; color:#10324a;">Show this reference at the entrance</p>
+              <p style="margin:8px 0 0 0; font-family:'Courier New',Courier,monospace; font-size:22px; font-weight:700; letter-spacing:2px; color:#10324a;">{_e(order_ref)}</p>
+            </td>
+          </tr>"""
+
+    button_section = ""
+    if booking_url:
+        button_section = f"""
+          <tr>
+            <td bgcolor="#ffffff" class="px" align="center" style="background-color:#ffffff; padding:24px 40px 8px 40px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td align="center" bgcolor="#1c8cc8" style="background-color:#1c8cc8; border-radius:999px;">
+                    <a href="{_e(booking_url)}" target="_blank" style="display:inline-block; padding:14px 32px; font-family:{_T_FONT}; font-size:15px; font-weight:600; color:#ffffff; text-decoration:none; border-radius:999px;">View my booking</a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>"""
+
+    preheader = (
+        f"Your ticket for {event_title} is confirmed. "
+        "Show the QR code below at the entrance."
     )
 
-    body_html = (
-        _heading(f"You're going to<br />{_e(event_title)}.")
-        + _lead(f"Hi {_e(attendee_name)}, your booking is confirmed. {int(quantity)} {ticket_word}, all set.")
-        + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">'
-        f'<tr><td style="background-color:{NAV};border-radius:14px;padding:26px 24px;font-family:{FONT};">'
-        f'<div style="font-size:12px;font-weight:600;letter-spacing:0.6px;text-transform:uppercase;'
-        f'color:{BRAND_SOFT};text-align:center;margin-bottom:8px;">Booking reference</div>'
-        f'<div class="ref" style="font-family:{MONO};font-size:26px;line-height:32px;font-weight:600;'
-        f'letter-spacing:3px;color:{WHITE};text-align:center;">{_e(order_ref)}</div>'
-        "</td></tr></table>"
-        + '<div style="height:32px;line-height:32px;font-size:1px;">&nbsp;</div>'
-        + _label("Event details")
-        + details
-        + _divider()
-        + _label("Attendees")
-        + attendees
-        + qr_section
-        + _divider()
-        + _note("Keep this email. Present your QR code or booking reference at the entrance.")
-    )
+    html_body = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <meta name="color-scheme" content="light" />
+  <meta name="supported-color-schemes" content="light" />
+  <title>Ticket confirmation</title>
+  <style>
+    body {{ margin: 0; padding: 0; width: 100% !important; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }}
+    table {{ border-collapse: collapse; mso-table-lspace: 0pt; mso-table-rspace: 0pt; }}
+    img {{ border: 0; outline: none; text-decoration: none; -ms-interpolation-mode: bicubic; display: block; }}
+    a {{ text-decoration: none; }}
+    @media only screen and (max-width: 620px) {{
+      .container {{ width: 100% !important; }}
+      .px {{ padding-left: 20px !important; padding-right: 20px !important; }}
+      .stack {{ display: block !important; width: 100% !important; padding-left: 0 !important; padding-right: 0 !important; }}
+      .qr-img {{ width: 180px !important; height: 180px !important; }}
+      .h1 {{ font-size: 24px !important; line-height: 30px !important; }}
+    }}
+  </style>
+</head>
+<body style="margin:0; padding:0; background-color:#efecd9;">
+  <div style="display:none; max-height:0; overflow:hidden; opacity:0; mso-hide:all; color:#efecd9; font-size:1px; line-height:1px;">
+    {_e(preheader)}
+    &nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
+  </div>
 
-    return subject, text_body, _wrap(body_html, preheader=f"Booking {order_ref} confirmed for {event_title}.")
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#efecd9" style="background-color:#efecd9;">
+    <tr>
+      <td align="center" style="padding:32px 12px;">
+        <table role="presentation" class="container" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px; max-width:600px;">
+
+          <!-- Header -->
+          <tr>
+            <td bgcolor="#126a97" class="px" style="background-color:#126a97; border-radius:16px 16px 0 0; padding:28px 40px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+                <tr>
+                  <td align="left" valign="middle">
+                    <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                      <tr>
+                        <td width="36" height="36" align="center" valign="middle" bgcolor="#fbd046" style="background-color:#fbd046; border-radius:10px; width:36px; height:36px; font-family:{_T_FONT}; font-size:18px; font-weight:700; color:#10324a;">T</td>
+                        <td style="padding-left:12px; font-family:{_T_FONT}; font-size:20px; font-weight:600; letter-spacing:-0.2px; color:#ffffff;">Tixly</td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" valign="middle" style="font-family:{_T_FONT}; font-size:12px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase; color:#fbd046;">Ticket confirmed</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Accent stripe -->
+          <tr>
+            <td height="4" bgcolor="#fbd046" style="background-color:#fbd046; height:4px; line-height:4px; font-size:4px;">&nbsp;</td>
+          </tr>
+
+          <!-- Body -->
+          <tr>
+            <td bgcolor="#ffffff" class="px" style="background-color:#ffffff; padding:40px 40px 8px 40px;">
+              <p style="margin:0 0 8px 0; font-family:{_T_FONT}; font-size:13px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase; color:#1c8cc8;">You're going</p>
+              <h1 class="h1" style="margin:0 0 16px 0; font-family:{_T_FONT}; font-size:28px; line-height:34px; font-weight:700; color:#10324a;">{_e(event_title)}</h1>
+              <p style="margin:0; font-family:{_T_FONT}; font-size:16px; line-height:24px; color:#35506a;">
+                Hi <strong style="color:#10324a;">{_e(attendee_name)}</strong>, your booking is confirmed and this ticket is
+                yours. Keep this email handy and show the QR code below when you arrive.
+              </p>
+            </td>
+          </tr>
+
+          <!-- Ticket details -->
+          <tr>
+            <td bgcolor="#ffffff" class="px" style="background-color:#ffffff; padding:28px 40px 0 40px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #dbe6ee; border-radius:14px; background-color:#f6fafd;">
+                <tr>
+                  <td style="padding:22px 24px 6px 24px; font-family:{_T_FONT}; font-size:12px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase; color:#5b7083;">Ticket {int(ticket_number)} of {quantity}</td>
+                </tr>
+                <tr>
+                  <td style="padding:0 24px 18px 24px; font-family:{_T_FONT}; font-size:20px; font-weight:700; color:#10324a;">{_e(attendee_name)}</td>
+                </tr>
+                <tr>
+                  <td style="padding:0 24px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                      <tr>
+                        {_ticket_cell("Date", _e(date_part), side="left")}
+                        {_ticket_cell("Time", _e(time_part), side="right")}
+                      </tr>
+                      <tr>
+                        {_ticket_cell("Ticket type", _e(ticket_type_name), side="left")}
+                        {_ticket_cell("Price", _e(price_display), side="right")}
+                      </tr>
+                      <tr>
+                        <td colspan="2" style="border-top:1px solid #dbe6ee; padding:16px 0 20px 0;">
+                          <p style="margin:0 0 4px 0; font-family:{_T_FONT}; font-size:12px; color:#5b7083;">Location</p>
+                          <p style="margin:0; font-family:{_T_FONT}; font-size:16px; font-weight:600; color:#10324a;">{_e(event_location)}</p>
+                        </td>
+                      </tr>
+                      {organizer_row}
+                    </table>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+{qr_section}
+{button_section}
+
+          <!-- Notes -->
+          <tr>
+            <td bgcolor="#ffffff" class="px" style="background-color:#ffffff; padding:28px 40px 40px 40px; border-radius:0 0 16px 16px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#fff8dc; border-radius:12px;">
+                <tr>
+                  <td style="padding:14px 18px; font-family:{_T_FONT}; font-size:13px; line-height:19px; color:#7a5a00;">
+                    <strong>Good to know:</strong> this QR code is personal to this ticket. Please don't share it
+                    publicly, as it can only be used to enter once.
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Spacer -->
+          <tr><td height="16" style="height:16px; line-height:16px; font-size:16px;">&nbsp;</td></tr>
+
+          <!-- Footer -->
+          <tr>
+            <td bgcolor="#0d4566" align="center" class="px" style="background-color:#0d4566; border-radius:16px; padding:28px 40px;">
+              <p style="margin:0 0 6px 0; font-family:{_T_FONT}; font-size:14px; font-weight:600; color:#ffffff;">Questions about your ticket?</p>
+              <p style="margin:0 0 16px 0; font-family:{_T_FONT}; font-size:13px; line-height:19px; color:#b9d3e3;">
+                Reach us at
+                <a href="mailto:{SUPPORT_EMAIL}" style="color:#fbd046; text-decoration:underline;">{SUPPORT_EMAIL}</a>
+              </p>
+              <p style="margin:0; font-family:{_T_FONT}; font-size:12px; color:#8fb3c9;">&copy; Tixly. All rights reserved.</p>
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+"""
+
+    return subject, text_body, html_body
 
 
 # ---------------------------------------------------------------------------
@@ -811,6 +970,8 @@ def send_booking_confirmation_email(
     host_name: str | None = None,
     host_phone: str | None = None,
     qr_code_url: str | None = None,
+    ticket_number: int | None = None,
+    booking_url: str | None = None,
 ) -> None:
     subject, text_body, html_body = _render_booking_confirmation_email(
         attendee_name=attendee_name,
@@ -826,6 +987,8 @@ def send_booking_confirmation_email(
         qr_code_base64=qr_code_base64,
         host_name=host_name,
         host_phone=host_phone,
+        ticket_number=ticket_number,
+        booking_url=booking_url,
     )
     inline_images = (
         {"evvent_qr": base64.b64decode(qr_code_base64)} if qr_code_base64 else None

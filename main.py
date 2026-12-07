@@ -71,7 +71,8 @@ app.add_middleware(
         "http://localhost:4200",
         "http://localhost:4300",
         "https://tixly-ng.netlify.app",
-        "https://tixly-admin.netlify.app"
+        "https://tixly-admin.netlify.app",
+        "https://myevvnt.netlify.app/"
     ],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
