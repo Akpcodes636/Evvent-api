@@ -9,6 +9,7 @@ from alembic import context
 from core.config import settings
 from model.booking import Order, Payment, Payout
 from model.contact import ContactMessage
+from model.staff import EventStaff
 from model.event import (    Category,    Event,    EventCategoryLink,    TicketType,    UserCategoryPreference,)
 from model.user import PasswordResetToken, RefreshToken, User
 

@@ -961,8 +961,10 @@ def checkin_order(
     Raises 404 if the order doesn't belong to this event, 400 if it's not
     a completed order, and 409 if it's already been checked in.
     """
+    from checkin.services import ensure_checkin_access  # avoids a circular import
+
     event = get_event(session, event_id)
-    ensure_event_access(event, actor)
+    ensure_checkin_access(session, event, actor)
 
     order = session.get(Order, order_id)
     if not order or order.event_id != event_id:
@@ -979,6 +981,7 @@ def checkin_order(
 
     order.checked_in = True
     order.checked_in_at = datetime.utcnow()
+    order.checked_in_by = actor.uuid
     order.updated_at = datetime.utcnow()
     session.add(order)
     session.commit()

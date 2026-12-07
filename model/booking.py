@@ -110,13 +110,16 @@ class Order(SQLModel, table=True):
     )
     checked_in: bool = Field(default=False, sa_column=Column("checked_in", nullable=False, server_default="false"))
     checked_in_at: datetime | None = Field(default=None, sa_column=Column(DateTime, nullable=True))
+    # Who scanned / checked the guest in (host, admin or check-in staff)
+    checked_in_by: uuid.UUID | None = Field(default=None, foreign_key="users.uuid", nullable=True)
     created_at: datetime = Field(default_factory=datetime.utcnow, sa_column=Column(DateTime, nullable=False))
     updated_at: datetime = Field(
         default_factory=datetime.utcnow,
         sa_column=Column(DateTime, nullable=False, onupdate=datetime.utcnow),
     )
 
-    user: User = Relationship()
+    # foreign_keys is needed because checked_in_by also points at users
+    user: User = Relationship(sa_relationship_kwargs={"foreign_keys": "[Order.user_id]"})
     event: Event = Relationship()
     ticket_type: TicketType = Relationship()
     payment: "Payment" = Relationship(back_populates="order")
