@@ -26,8 +26,8 @@ class Settings(BaseSettings):
     API_PUBLIC_URL: str | None = None
 
     PAYSTACK_SECRET_KEY: str | None = None
-    PAYSTACK_BASE_URL: str = "https://tixly-ng.netlify.app/payments"
-    FRONTEND_BASE_URL: str = "https://tixly-ng.netlify.app"
+    PAYSTACK_BASE_URL: str = "https://myevvnt.netlify.app/payments"
+    FRONTEND_BASE_URL: str = "https://myevvnt.netlify.app"
 
     # Inbox that receives "Send us a message" contact form submissions.
     # Falls back to the Brevo/SMTP sender address when unset.
