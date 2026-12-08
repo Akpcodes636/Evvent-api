@@ -400,7 +400,7 @@ def _render_booking_confirmation_email(
         + (f"View your booking: {booking_url}\n" if booking_url else "")
         + "\n"
         "Show the QR code in this email (or your booking reference) at the entrance.\n\n"
-        "See you there,\nThe Tixly Team"
+        "See you there,\nThe myevvnt Team"
     )
 
     organizer_row = ""
@@ -505,7 +505,7 @@ def _render_booking_confirmation_email(
                     <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                       <tr>
                         <td width="36" height="36" align="center" valign="middle" bgcolor="#fbd046" style="background-color:#fbd046; border-radius:10px; width:36px; height:36px; font-family:{_T_FONT}; font-size:18px; font-weight:700; color:#10324a;">T</td>
-                        <td style="padding-left:12px; font-family:{_T_FONT}; font-size:20px; font-weight:600; letter-spacing:-0.2px; color:#ffffff;">Tixly</td>
+                        <td style="padding-left:12px; font-family:{_T_FONT}; font-size:20px; font-weight:600; letter-spacing:-0.2px; color:#ffffff;">myevvnt</td>
                       </tr>
                     </table>
                   </td>
@@ -594,7 +594,7 @@ def _render_booking_confirmation_email(
                 Reach us at
                 <a href="mailto:{SUPPORT_EMAIL}" style="color:#fbd046; text-decoration:underline;">{SUPPORT_EMAIL}</a>
               </p>
-              <p style="margin:0; font-family:{_T_FONT}; font-size:12px; color:#8fb3c9;">&copy; Tixly. All rights reserved.</p>
+              <p style="margin:0; font-family:{_T_FONT}; font-size:12px; color:#8fb3c9;">&copy; myevvnt. All rights reserved.</p>
             </td>
           </tr>
 

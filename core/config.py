@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     CONTACT_INBOX_EMAIL: str | None = None
 
     # Page where users choose a new password. "?token=..." is added to it.
-    PASSWORD_RESET_URL: str = "https://tixly-ng.netlify.app/auth/reset-password"
+    PASSWORD_RESET_URL: str = "https://myevvnt-ng.netlify.app/auth/reset-password"
 
     # Only used by the Celery job that completes past events, not for emails.
     REDIS_URL: str = "redis://localhost:6379/0"
