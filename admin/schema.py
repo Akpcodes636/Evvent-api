@@ -7,6 +7,7 @@ from booking.schema import AttendeeDetailResponse
 from model.booking import OrderStatus, PayoutStatus
 from model.event import EventStatus
 from model.user import AccountType
+from utils.money import NairaIn, NairaOut
 
 
 class DashboardStats(BaseModel):
@@ -14,7 +15,7 @@ class DashboardStats(BaseModel):
     active_events: int
     upcoming_events: int
     total_tickets_sold: int
-    total_revenue: int
+    total_revenue: NairaOut
 
 
 class OrderStats(BaseModel):
@@ -30,7 +31,7 @@ class OrderListItem(BaseModel):
     event: str
     buyer: str
     tickets: int
-    total: int
+    total: NairaOut
     type: str
     status: OrderStatus
     date: datetime
@@ -43,9 +44,9 @@ class AdminOrderListItem(OrderListItem):
 
 
 class FinanceStats(BaseModel):
-    total_revenue: int
-    available_balance: int
-    pending: int
+    total_revenue: NairaOut
+    available_balance: NairaOut
+    pending: NairaOut
     total_events: int
 
 
@@ -55,7 +56,7 @@ class PayoutListItem(BaseModel):
     uuid: UUID
     date: datetime
     event: str | None = None
-    amount: int
+    amount: NairaOut
     status: PayoutStatus
     type: str = "payout"
 
@@ -63,7 +64,7 @@ class PayoutListItem(BaseModel):
 class PayoutCreate(BaseModel):
     host_id: UUID
     event_id: UUID | None = None
-    amount: int = Field(gt=0)
+    amount: NairaIn = Field(gt=0)
 
 
 class PayoutStatusUpdate(BaseModel):

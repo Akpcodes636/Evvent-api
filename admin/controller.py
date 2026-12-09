@@ -468,7 +468,7 @@ def organizer_summary(
     current_user: User = Depends(_organizer_only),
 ) -> FinanceStats:
     """
-    Totals for the organizer's own events. Amounts are in kobo.
+    Totals for the organizer's own events. Amounts are in naira.
 
     - `total_revenue`: completed orders, before commission
     - `available_balance`: revenue minus commission and all payouts
@@ -486,7 +486,7 @@ def organizer_orders(
     session: Session = Depends(get_session),
     current_user: User = Depends(_organizer_only),
 ) -> list[OrderListItem]:
-    """Orders for all of the organizer's own events. `total` is in kobo."""
+    """Orders for all of the organizer's own events. `total` is in naira."""
     return [
         OrderListItem(**_order_fields(order))
         for order in list_orders(session, current_user, status=status)

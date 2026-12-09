@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from model.booking import OrderStatus, PaymentStatus
+from utils.money import NairaOut
 
 
 # ---------------------------------------------------------------------------
@@ -113,7 +114,7 @@ class BookingResponse(BaseModel):
     event: BookingEventSummary
     ticket_type_id: UUID
     quantity: int
-    total_amount: int
+    total_amount: NairaOut
     is_free: bool
     status: OrderStatus
     created_at: datetime
@@ -141,7 +142,7 @@ class PaymentResponse(BaseModel):
 
     uuid: UUID
     order_id: UUID
-    amount: int
+    amount: NairaOut
     status: PaymentStatus
     provider: str
     reference: str | None
@@ -155,7 +156,7 @@ class PaystackInitResponse(BaseModel):
     authorization_url: str
     access_code: str
     reference: str
-    amount: int
+    amount: NairaOut
     message: str = "Payment initialized. Redirect the user to the authorization_url to complete payment."
 
 
@@ -194,7 +195,7 @@ class CartTicketTypeSummary(BaseModel):
 
     uuid: UUID
     name: str
-    price: int
+    price: NairaOut
     available_quantity: int
 
 

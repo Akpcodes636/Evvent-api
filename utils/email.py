@@ -462,147 +462,326 @@ def _render_booking_confirmation_email(
         "Show the QR code below at the entrance."
     )
 
-    html_body = f"""<!DOCTYPE html>
+    html_body = f"""<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-  <meta name="color-scheme" content="light" />
-  <meta name="supported-color-schemes" content="light" />
-  <title>Ticket confirmation</title>
-  <style>
-    body {{ margin: 0; padding: 0; width: 100% !important; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }}
-    table {{ border-collapse: collapse; mso-table-lspace: 0pt; mso-table-rspace: 0pt; }}
-    img {{ border: 0; outline: none; text-decoration: none; -ms-interpolation-mode: bicubic; display: block; }}
-    a {{ text-decoration: none; }}
-    @media only screen and (max-width: 620px) {{
-      .container {{ width: 100% !important; }}
-      .px {{ padding-left: 20px !important; padding-right: 20px !important; }}
-      .stack {{ display: block !important; width: 100% !important; padding-left: 0 !important; padding-right: 0 !important; }}
-      .qr-img {{ width: 180px !important; height: 180px !important; }}
-      .h1 {{ font-size: 24px !important; line-height: 30px !important; }}
-    }}
-  </style>
-</head>
-<body style="margin:0; padding:0; background-color:#efecd9;">
-  <div style="display:none; max-height:0; overflow:hidden; opacity:0; mso-hide:all; color:#efecd9; font-size:1px; line-height:1px;">
-    {_e(preheader)}
-    &nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
-  </div>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="color-scheme" content="light" />
+    <meta name="supported-color-schemes" content="light" />
+    <title>Ticket confirmation</title>
+    <style>
+      body {{ margin: 0; padding: 0; width: 100% !important; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }}
+      table {{ border-collapse: collapse; mso-table-lspace: 0pt; mso-table-rspace: 0pt; }}
+      img {{ border: 0; outline: none; text-decoration: none; -ms-interpolation-mode: bicubic; display: block; }}
+      a {{ text-decoration: none; }}
+      @media only screen and (max-width: 620px) {{
+        .container {{ width: 100% !important; }}
+        .px {{ padding-left: 20px !important; padding-right: 20px !important; }}
+        .stack {{ display: block !important; width: 100% !important; padding-left: 0 !important; padding-right: 0 !important; }}
+        .qr-img {{ width: 180px !important; height: 180px !important; }}
+        .h1 {{ font-size: 24px !important; line-height: 30px !important; }}
+      }}
+    </style>
+  </head>
+  <body style="margin: 0; padding: 0; background-color: #efecd9">
+    <div
+      style="
+        display: none;
+        max-height: 0;
+        overflow: hidden;
+        opacity: 0;
+        mso-hide: all;
+        color: #efecd9;
+        font-size: 1px;
+        line-height: 1px;
+      "
+    >
+      {_e(preheader)}
+      &nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
+    </div>
 
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#efecd9" style="background-color:#efecd9;">
-    <tr>
-      <td align="center" style="padding:32px 12px;">
-        <table role="presentation" class="container" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px; max-width:600px;">
+    <table
+      role="presentation"
+      width="100%"
+      cellpadding="0"
+      cellspacing="0"
+      border="0"
+      bgcolor="#efecd9"
+      style="background-color: #efecd9"
+    >
+      <tr>
+        <td align="center" style="padding: 32px 12px">
+          <table
+            role="presentation"
+            class="container"
+            width="600"
+            cellpadding="0"
+            cellspacing="0"
+            border="0"
+            style="width: 600px; max-width: 600px"
+          >
+            <!-- Header -->
+            <tr>
+              <td
+                bgcolor="#126a97"
+                class="px"
+                style="
+                  background-color: #126a97;
+                  border-radius: 16px 16px 0 0;
+                  padding: 2px 0px;
+                "
+              >
+                <table
+                  role="presentation"
+                  cellpadding="0"
+                  cellspacing="0"
+                  border="0"
+                  width="100%"
+                >
+                  <tr>
+                    <!-- Logo -->
+                    <!-- <td align="center" valign="middle" style="padding: 0">
+                      <img
+                        src="https://res.cloudinary.com/dqqeeocay/image/upload/v1796724110/myevvnt-logo_b2ba7r.png"
+                        width="44"
+                        height="44"
+                        alt="myevvnt logo"
+                        style="
+                          display: block;
+                          width: 44px;
+                          height: 44px;
+                          border: 0;
+                        "
+                      />
+                    </td> -->
+                    <div style="width: 160px; margin: 0 auto">
+                      <img
+                        src="https://res.cloudinary.com/dqqeeocay/image/upload/v1796724110/myevvnt-logo_b2ba7r.png"
+                        alt="logo"
+                        style="width: 100%; height: 100%; object-fit: contain"
+                      />
+                    </div>
 
-          <!-- Header -->
-          <tr>
-            <td bgcolor="#126a97" class="px" style="background-color:#126a97; border-radius:16px 16px 0 0; padding:28px 40px;">
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
-                <tr>
-                  <td align="left" valign="middle">
-                    <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-                      <tr>
-                        <td width="36" height="36" align="center" valign="middle" bgcolor="#fbd046" style="background-color:#fbd046; border-radius:10px; width:36px; height:36px; font-family:{_T_FONT}; font-size:18px; font-weight:700; color:#10324a;">T</td>
-                        <td style="padding-left:12px; font-family:{_T_FONT}; font-size:20px; font-weight:600; letter-spacing:-0.2px; color:#ffffff;">myevvnt</td>
-                      </tr>
-                    </table>
-                  </td>
-                  <td align="right" valign="middle" style="font-family:{_T_FONT}; font-size:12px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase; color:#fbd046;">Ticket confirmed</td>
-                </tr>
-              </table>
-            </td>
-          </tr>
+                    <!-- Brand name -->
+                    <!-- <td
+                      valign="middle"
+                      style="padding-left:10px; font-family:{_T_FONT}; font-size:20px; font-weight:600; letter-spacing:-0.2px; color:#ffffff;"
+                    >
+                      myevvnt
+                    </td> -->
+                  </tr>
+                </table>
+              </td>
+            </tr>
 
-          <!-- Accent stripe -->
-          <tr>
-            <td height="4" bgcolor="#fbd046" style="background-color:#fbd046; height:4px; line-height:4px; font-size:4px;">&nbsp;</td>
-          </tr>
+            <!-- Accent stripe -->
+            <tr>
+              <td
+                height="4"
+                bgcolor="#fbd046"
+                style="
+                  background-color: #fbd046;
+                  height: 4px;
+                  line-height: 4px;
+                  font-size: 4px;
+                "
+              >
+                &nbsp;
+              </td>
+            </tr>
 
-          <!-- Body -->
-          <tr>
-            <td bgcolor="#ffffff" class="px" style="background-color:#ffffff; padding:40px 40px 8px 40px;">
-              <p style="margin:0 0 8px 0; font-family:{_T_FONT}; font-size:13px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase; color:#1c8cc8;">You're going</p>
-              <h1 class="h1" style="margin:0 0 16px 0; font-family:{_T_FONT}; font-size:28px; line-height:34px; font-weight:700; color:#10324a;">{_e(event_title)}</h1>
-              <p style="margin:0; font-family:{_T_FONT}; font-size:16px; line-height:24px; color:#35506a;">
-                Hi <strong style="color:#10324a;">{_e(attendee_name)}</strong>, your booking is confirmed and this ticket is
-                yours. Keep this email handy and show the QR code below when you arrive.
-              </p>
-            </td>
-          </tr>
+            <!-- Body -->
+            <tr>
+              <td
+                bgcolor="#ffffff"
+                class="px"
+                style="background-color: #ffffff; padding: 40px 40px 8px 40px"
+              >
+                <p
+                  style="margin:0 0 8px 0; font-family:{_T_FONT}; font-size:13px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase; color:#1c8cc8;"
+                >
+                  You're going
+                </p>
+                <h1
+                  class="h1"
+                  style="margin:0 0 16px 0; font-family:{_T_FONT}; font-size:28px; line-height:34px; font-weight:700; color:#10324a;"
+                >
+                  {_e(event_title)}
+                </h1>
+                <p
+                  style="margin:0; font-family:{_T_FONT}; font-size:16px; line-height:24px; color:#35506a;"
+                >
+                  Hi
+                  <strong style="color: #10324a">{_e(attendee_name)}</strong>,
+                  your booking is confirmed and this ticket is yours. Keep this
+                  email handy and show the QR code below when you arrive.
+                </p>
+              </td>
+            </tr>
 
-          <!-- Ticket details -->
-          <tr>
-            <td bgcolor="#ffffff" class="px" style="background-color:#ffffff; padding:28px 40px 0 40px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #dbe6ee; border-radius:14px; background-color:#f6fafd;">
-                <tr>
-                  <td style="padding:22px 24px 6px 24px; font-family:{_T_FONT}; font-size:12px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase; color:#5b7083;">Ticket {int(ticket_number)} of {quantity}</td>
-                </tr>
-                <tr>
-                  <td style="padding:0 24px 18px 24px; font-family:{_T_FONT}; font-size:20px; font-weight:700; color:#10324a;">{_e(attendee_name)}</td>
-                </tr>
-                <tr>
-                  <td style="padding:0 24px;">
-                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-                      <tr>
-                        {_ticket_cell("Date", _e(date_part), side="left")}
-                        {_ticket_cell("Time", _e(time_part), side="right")}
-                      </tr>
-                      <tr>
-                        {_ticket_cell("Ticket type", _e(ticket_type_name), side="left")}
-                        {_ticket_cell("Price", _e(price_display), side="right")}
-                      </tr>
-                      <tr>
-                        <td colspan="2" style="border-top:1px solid #dbe6ee; padding:16px 0 20px 0;">
-                          <p style="margin:0 0 4px 0; font-family:{_T_FONT}; font-size:12px; color:#5b7083;">Location</p>
-                          <p style="margin:0; font-family:{_T_FONT}; font-size:16px; font-weight:600; color:#10324a;">{_e(event_location)}</p>
-                        </td>
-                      </tr>
-                      {organizer_row}
-                    </table>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-{qr_section}
-{button_section}
+            <!-- Ticket details -->
+            <tr>
+              <td
+                bgcolor="#ffffff"
+                class="px"
+                style="background-color: #ffffff; padding: 28px 40px 0 40px"
+              >
+                <table
+                  role="presentation"
+                  width="100%"
+                  cellpadding="0"
+                  cellspacing="0"
+                  border="0"
+                  style="
+                    border: 1px solid #dbe6ee;
+                    border-radius: 14px;
+                    background-color: #f6fafd;
+                  "
+                >
+                  <tr>
+                    <td
+                      style="padding:22px 24px 6px 24px; font-family:{_T_FONT}; font-size:12px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase; color:#5b7083;"
+                    >
+                      Ticket {int(ticket_number)} of {quantity}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td
+                      style="padding:0 24px 18px 24px; font-family:{_T_FONT}; font-size:20px; font-weight:700; color:#10324a;"
+                    >
+                      {_e(attendee_name)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 0 24px">
+                      <table
+                        role="presentation"
+                        width="100%"
+                        cellpadding="0"
+                        cellspacing="0"
+                        border="0"
+                      >
+                        <tr>
+                          {_ticket_cell("Date", _e(date_part), side="left")}
+                          {_ticket_cell("Time", _e(time_part), side="right")}
+                        </tr>
+                        <tr>
+                          {_ticket_cell("Ticket type", _e(ticket_type_name),
+                          side="left")} {_ticket_cell("Price",
+                          _e(price_display), side="right")}
+                        </tr>
+                        <tr>
+                          <td
+                            colspan="2"
+                            style="
+                              border-top: 1px solid #dbe6ee;
+                              padding: 16px 0 20px 0;
+                            "
+                          >
+                            <p
+                              style="margin:0 0 4px 0; font-family:{_T_FONT}; font-size:12px; color:#5b7083;"
+                            >
+                              Location
+                            </p>
+                            <p
+                              style="margin:0; font-family:{_T_FONT}; font-size:16px; font-weight:600; color:#10324a;"
+                            >
+                              {_e(event_location)}
+                            </p>
+                          </td>
+                        </tr>
+                        {organizer_row}
+                      </table>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+            {qr_section} {button_section}
 
-          <!-- Notes -->
-          <tr>
-            <td bgcolor="#ffffff" class="px" style="background-color:#ffffff; padding:28px 40px 40px 40px; border-radius:0 0 16px 16px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#fff8dc; border-radius:12px;">
-                <tr>
-                  <td style="padding:14px 18px; font-family:{_T_FONT}; font-size:13px; line-height:19px; color:#7a5a00;">
-                    <strong>Good to know:</strong> this QR code is personal to this ticket. Please don't share it
-                    publicly, as it can only be used to enter once.
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
+            <!-- Notes -->
+            <tr>
+              <td
+                bgcolor="#ffffff"
+                class="px"
+                style="
+                  background-color: #ffffff;
+                  padding: 28px 40px 40px 40px;
+                  border-radius: 0 0 16px 16px;
+                "
+              >
+                <table
+                  role="presentation"
+                  width="100%"
+                  cellpadding="0"
+                  cellspacing="0"
+                  border="0"
+                  style="background-color: #fff8dc; border-radius: 12px"
+                >
+                  <tr>
+                    <td
+                      style="padding:14px 18px; font-family:{_T_FONT}; font-size:13px; line-height:19px; color:#7a5a00;"
+                    >
+                      <strong>Good to know:</strong> this QR code is personal to
+                      this ticket. Please don't share it publicly, as it can
+                      only be used to enter once.
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
 
-          <!-- Spacer -->
-          <tr><td height="16" style="height:16px; line-height:16px; font-size:16px;">&nbsp;</td></tr>
+            <!-- Spacer -->
+            <tr>
+              <td
+                height="16"
+                style="height: 16px; line-height: 16px; font-size: 16px"
+              >
+                &nbsp;
+              </td>
+            </tr>
 
-          <!-- Footer -->
-          <tr>
-            <td bgcolor="#0d4566" align="center" class="px" style="background-color:#0d4566; border-radius:16px; padding:28px 40px;">
-              <p style="margin:0 0 6px 0; font-family:{_T_FONT}; font-size:14px; font-weight:600; color:#ffffff;">Questions about your ticket?</p>
-              <p style="margin:0 0 16px 0; font-family:{_T_FONT}; font-size:13px; line-height:19px; color:#b9d3e3;">
-                Reach us at
-                <a href="mailto:{SUPPORT_EMAIL}" style="color:#fbd046; text-decoration:underline;">{SUPPORT_EMAIL}</a>
-              </p>
-              <p style="margin:0; font-family:{_T_FONT}; font-size:12px; color:#8fb3c9;">&copy; myevvnt. All rights reserved.</p>
-            </td>
-          </tr>
-
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
+            <!-- Footer -->
+            <tr>
+              <td
+                bgcolor="#0d4566"
+                align="center"
+                class="px"
+                style="
+                  background-color: #0d4566;
+                  border-radius: 16px;
+                  padding: 28px 40px;
+                "
+              >
+                <p
+                  style="margin:0 0 6px 0; font-family:{_T_FONT}; font-size:14px; font-weight:600; color:#ffffff;"
+                >
+                  Questions about your ticket?
+                </p>
+                <p
+                  style="margin:0 0 16px 0; font-family:{_T_FONT}; font-size:13px; line-height:19px; color:#b9d3e3;"
+                >
+                  Reach us at
+                  <a
+                    href="mailto:{SUPPORT_EMAIL}"
+                    style="color: #fbd046; text-decoration: underline"
+                    >{SUPPORT_EMAIL}</a
+                  >
+                </p>
+                <p
+                  style="margin:0; font-family:{_T_FONT}; font-size:12px; color:#8fb3c9;"
+                >
+                  &copy; myevvnt. All rights reserved.
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
 </html>
 """
 

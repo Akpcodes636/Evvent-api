@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from model.booking import OrderStatus
 from model.event import EventStatus, EventType
+from utils.money import NairaIn, NairaOut
 
 
 # ---------------------------------------------------------------------------
@@ -39,13 +40,10 @@ class TicketTypeCreate(BaseModel):
         examples=["VIP", "Regular", "Early Bird", "Free"],
         description="Ticket tier name",
     )
-    price: int = Field(
+    price: NairaIn = Field(
         ge=0,
-        description=(
-            "Price in the smallest currency unit "
-            "(e.g. kobo). Set 0 for free tickets."
-        ),
-        examples=[500000, 100000, 0],
+        description="Price in naira (e.g. 5000 for ₦5,000). Set 0 for free tickets.",
+        examples=[5000, 1000, 0],
     )
     total_quantity: int = Field(
         gt=0,
@@ -59,7 +57,7 @@ class TicketTypeUpdate(BaseModel):
         default=None,
         max_length=100,
     )
-    price: int | None = Field(
+    price: NairaIn | None = Field(
         default=None,
         ge=0,
     )
@@ -74,7 +72,7 @@ class TicketTypeResponse(BaseModel):
 
     uuid: UUID
     name: str
-    price: int
+    price: NairaOut
     total_quantity: int
     sold_quantity: int
 
@@ -136,17 +134,17 @@ class EventCreate(BaseModel):
             [
                 {
                     "name": "VIP",
-                    "price": 500000,
+                    "price": 5000,
                     "total_quantity": 50,
                 },
                 {
                     "name": "Regular",
-                    "price": 150000,
+                    "price": 1500,
                     "total_quantity": 200,
                 },
                 {
                     "name": "Early Bird",
-                    "price": 100000,
+                    "price": 1000,
                     "total_quantity": 100,
                 },
             ]
@@ -297,7 +295,7 @@ class FeaturePaymentInitResponse(BaseModel):
     event_id: UUID
     authorization_url: str
     reference: str
-    amount: int
+    amount: NairaOut
 
 
 # ---------------------------------------------------------------------------
@@ -340,7 +338,7 @@ class EventAttendeeItem(BaseModel):
     buyer_email: str
     ticket_type: str
     quantity: int
-    total_amount: int
+    total_amount: NairaOut
     status: OrderStatus
     checked_in: bool
     checked_in_at: datetime | None
