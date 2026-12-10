@@ -42,7 +42,7 @@ CANVAS = BRAND_SOFT     # soft panels
 BLUE = BRAND            # links
 GREEN = BRAND           # "Free" total uses the brand colour
 
-SUPPORT_EMAIL = "support@evvent.com"
+SUPPORT_EMAIL = "myevvnt.info@gmail.com"
 
 
 def _e(value) -> str:
@@ -331,6 +331,60 @@ def _render_password_reset_success_email(first_name: str) -> tuple[str, str, str
     )
 
     return subject, text_body, _wrap(body_html, preheader="Your Evvent password was updated.")
+
+
+def staff_invite_url(token: str) -> str:
+    base = settings.STAFF_INVITE_URL or f"{settings.FRONTEND_BASE_URL.rstrip('/')}/staff-invite"
+    return f"{base}?token={quote(token, safe='')}"
+
+
+def _render_staff_invite_email(
+    *,
+    full_name: str,
+    invited_by: str,
+    event_title: str,
+    event_date: str,
+    event_location: str | None,
+    to_email: str,
+    accept_url: str,
+    expires_days: int,
+) -> tuple[str, str, str]:
+    subject = f"{invited_by} invited you to help run {event_title}"
+
+    text_body = (
+        f"Hi {full_name},\n\n"
+        f"{invited_by} invited you to be check-in staff for '{event_title}'.\n\n"
+        f"Date: {event_date}\n"
+        + (f"Location: {event_location}\n" if event_location else "")
+        + "\nYou'll be able to scan tickets, check guests in and see the guest list for this event.\n\n"
+        f"Accept the invite: {accept_url}\n\n"
+        f"Log in or create an account with {to_email} to accept. "
+        f"The link expires in {expires_days} days.\n"
+        "Not expecting this? You can ignore this email.\n\n"
+        "The Evvent Team"
+    )
+
+    rows = [("Event", _e(event_title)), ("Date", _e(event_date))]
+    if event_location:
+        rows.append(("Location", _e(event_location)))
+
+    body_html = (
+        _heading(f"Help run {_e(event_title)}.")
+        + _lead(
+            f"Hi {_e(full_name)}, <strong>{_e(invited_by)}</strong> invited you to be check-in staff. "
+            "You'll be able to scan tickets, check guests in and see the guest list for this event."
+        )
+        + _panel(_rows(rows), padding="8px 24px")
+        + '<div style="height:32px;line-height:32px;font-size:1px;">&nbsp;</div>'
+        + _button("Accept invite", accept_url)
+        + _divider()
+        + _note(
+            f"Log in or create an account with <strong>{_e(to_email)}</strong> to accept. "
+            f"The link expires in {int(expires_days)} days. Not expecting this? You can ignore this email."
+        )
+    )
+
+    return subject, text_body, _wrap(body_html, preheader=f"You're invited to help run {event_title}.")
 
 
 # ---------------------------------------------------------------------------
@@ -1030,7 +1084,7 @@ def _send_via_brevo(
     Send through Brevo's HTTPS API, which works on hosts that block SMTP ports.
 
     Brevo doesn't support CID images. Each one is loaded from its public URL
-    instead, and also attached in case the email app blocks remote images.
+    instead, and only attached when there is no URL to load it from.
     """
     if not settings.BREVO_SENDER_EMAIL:
         raise RuntimeError("BREVO_SENDER_EMAIL is not configured")
@@ -1046,9 +1100,11 @@ def _send_via_brevo(
                 "Your QR code is attached to this email.",
                 html_body,
             )
-        attachments.append(
-            {"name": f"{cid}.png", "content": base64.b64encode(img_bytes).decode()}
-        )
+            # Only attach when the image can't be shown in the body, otherwise
+            # email apps display the QR code twice.
+            attachments.append(
+                {"name": f"{cid}.png", "content": base64.b64encode(img_bytes).decode()}
+            )
 
     payload = {
         "sender": {
@@ -1200,6 +1256,17 @@ def send_password_reset_email(
 def send_password_reset_success_email(to_email: str, first_name: str) -> None:
     subject, text_body, html_body = _render_password_reset_success_email(first_name)
     _send(to_email, first_name, subject, text_body, html_body, log_label="password-reset-success email")
+
+
+def send_staff_invite_email(*, to_email: str, full_name: str, token: str, **details) -> None:
+    subject, text_body, html_body = _render_staff_invite_email(
+        full_name=full_name,
+        to_email=to_email,
+        accept_url=staff_invite_url(token),
+        expires_days=settings.STAFF_INVITE_EXPIRES_DAYS,
+        **details,
+    )
+    _send(to_email, full_name, subject, text_body, html_body, log_label="staff invite email")
 
 
 def send_booking_confirmation_email(

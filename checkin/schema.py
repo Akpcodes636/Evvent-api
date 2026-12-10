@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import Enum
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, EmailStr, Field, model_validator
 
 from event.schema import CheckinAttendee
 from model.booking import OrderStatus
@@ -101,3 +101,37 @@ class StaffEvent(BaseModel):
     title: str
     event_date: datetime | None
     location: str | None
+
+
+# ---------------------------------------------------------------------------
+# Staff invites
+# ---------------------------------------------------------------------------
+
+class StaffInviteCreate(BaseModel):
+    full_name: str = Field(min_length=1, max_length=200, examples=["Ada Obi"])
+    email: EmailStr = Field(examples=["ada@example.com"])
+
+
+class StaffInvite(BaseModel):
+    """A pending invite, as the host sees it."""
+
+    uuid: UUID
+    full_name: str
+    email: str
+    status: str
+    expires_at: datetime
+    created_at: datetime
+
+
+class StaffInvitePreview(BaseModel):
+    """What the invite page shows before the person accepts."""
+
+    event_id: UUID
+    event_title: str
+    event_date: datetime | None
+    location: str | None
+    image_url: str | None
+    invited_by: str
+    full_name: str
+    email: str
+    expires_at: datetime

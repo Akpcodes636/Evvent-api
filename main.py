@@ -16,7 +16,7 @@ from admin.controller import organizer_router, router as admin_router
 from auth.controller import router as auth_router
 from booking.controller import cart_router, router as booking_router
 from booking.services import reconcile_recent_orders
-from checkin.controller import router as checkin_router, staff_events_router, tickets_router
+from checkin.controller import router as checkin_router, staff_events_router, staff_invites_router, tickets_router
 from contact.controller import admin_router as admin_messages_router, router as contact_router
 from core.config import settings
 from core.exceptions import AppError
@@ -104,6 +104,7 @@ app.include_router(auth_router)
 app.include_router(checkin_router)
 app.include_router(tickets_router)
 app.include_router(staff_events_router)
+app.include_router(staff_invites_router)
 app.include_router(event_router)
 app.include_router(categories_router)
 app.include_router(booking_router)

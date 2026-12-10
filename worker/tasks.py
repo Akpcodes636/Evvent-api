@@ -19,6 +19,7 @@ from utils.email import (
     send_contact_message_email,
     send_booking_received_email,
     send_organizer_booking_notification_email,
+    send_staff_invite_email,
     send_welcome_email,
 )
 from utils.qrcode_util import generate_qr_code_base64
@@ -227,6 +228,50 @@ def task_send_contact_message(
         )
     except Exception:
         logger.exception("Contact message from %s failed", sender_email)
+        raise  # dispatch_email retries
+
+
+# ---------------------------------------------------------------------------
+# Check-in staff invite
+# ---------------------------------------------------------------------------
+
+def task_send_staff_invite(invite_id: str, token: str) -> None:
+    """Email an invite link. ``token`` is the raw token; only its hash is stored."""
+    import hashlib
+
+    from model.event import Event
+    from model.staff import EventStaffInvite, StaffInviteStatus
+    from model.user import User
+
+    try:
+        with Session(engine) as session:
+            invite = session.get(EventStaffInvite, uuid.UUID(invite_id))
+            if (
+                not invite
+                or invite.status != StaffInviteStatus.pending
+                or invite.token_hash != hashlib.sha256(token.encode()).hexdigest()
+            ):
+                # Revoked, accepted or resent since: this link no longer works
+                return
+            event = session.get(Event, invite.event_id)
+            inviter = session.get(User, invite.invited_by)
+            invited_by = event.host_name or (
+                f"{inviter.first_name} {inviter.last_name}".strip() if inviter else "The host"
+            )
+            details = dict(
+                to_email=invite.email,
+                full_name=invite.full_name,
+                token=token,
+                invited_by=invited_by,
+                event_title=event.title,
+                event_date=event.event_date.strftime("%A, %B %-d %Y · %I:%M %p") if event.event_date else "To be announced",
+                event_location=event.location,
+            )
+
+        send_staff_invite_email(**details)
+        logger.info("Staff invite email dispatched for invite %s", invite_id)
+    except Exception:
+        logger.exception("Staff invite email failed for invite %s", invite_id)
         raise  # dispatch_email retries
 
 

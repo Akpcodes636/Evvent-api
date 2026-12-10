@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     # Page where users choose a new password. "?token=..." is added to it.
     PASSWORD_RESET_URL: str = "https://myevvnt-ng.netlify.app/auth/reset-password"
 
+    # Page where invited check-in staff accept an invite. "?token=..." is added
+    # to it. Defaults to FRONTEND_BASE_URL + "/staff-invite" when unset.
+    STAFF_INVITE_URL: str | None = None
+    STAFF_INVITE_EXPIRES_DAYS: int = 7
+
     # Only used by the Celery job that completes past events, not for emails.
     REDIS_URL: str = "redis://localhost:6379/0"
 

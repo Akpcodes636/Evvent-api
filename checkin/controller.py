@@ -14,7 +14,19 @@ from checkin.schema import (
     ScanRequest,
     ScanResponse,
     StaffEvent,
+    StaffInvite,
+    StaffInviteCreate,
+    StaffInvitePreview,
     StaffMember,
+)
+from checkin.invites import (
+    accept_staff_invite,
+    create_staff_invite,
+    leave_event,
+    list_staff_invites,
+    preview_staff_invite,
+    resend_staff_invite,
+    revoke_staff_invite,
 )
 from checkin.services import (
     add_staff,
@@ -36,6 +48,7 @@ from utils.qrcode_util import generate_qr_code_base64
 router = APIRouter(prefix="/events", tags=["Check-in"])
 tickets_router = APIRouter(prefix="/tickets", tags=["Check-in"])
 staff_events_router = APIRouter(prefix="/check-in", tags=["Check-in"])
+staff_invites_router = APIRouter(prefix="/staff-invites", tags=["Check-in"])
 
 
 # ---------------------------------------------------------------------------
@@ -153,6 +166,72 @@ def list_staff_endpoint(
     return list_staff(session, current_user, event_id)
 
 
+# Declared before the /staff/{user_id} routes so "invites" and "me" aren't
+# read as a user ID.
+
+@router.post("/{event_id}/staff/invites", response_model=StaffInvite, status_code=status.HTTP_201_CREATED)
+def invite_staff_endpoint(
+    event_id: UUID,
+    data: StaffInviteCreate,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+) -> StaffInvite:
+    """
+    Email someone an invite to be check-in staff for this event (host or admin only).
+
+    They don't need an account yet. Inviting the same email again replaces the
+    earlier invite, so only the newest link works.
+    """
+    invite = create_staff_invite(session, current_user, event_id, data)
+    logger.info("User %s invited %s as check-in staff for event %s", current_user.uuid, invite.email, event_id)
+    return invite
+
+
+@router.get("/{event_id}/staff/invites", response_model=list[StaffInvite])
+def list_staff_invites_endpoint(
+    event_id: UUID,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+) -> list[StaffInvite]:
+    """Invites not yet accepted, including expired ones (compare ``expires_at``) so they can be resent."""
+    return list_staff_invites(session, current_user, event_id)
+
+
+@router.post("/{event_id}/staff/invites/{invite_id}/resend", response_model=StaffInvite)
+def resend_staff_invite_endpoint(
+    event_id: UUID,
+    invite_id: UUID,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+) -> StaffInvite:
+    """Send a new link and restart the expiry. The previous link stops working."""
+    return resend_staff_invite(session, current_user, event_id, invite_id)
+
+
+@router.delete("/{event_id}/staff/invites/{invite_id}", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_staff_invite_endpoint(
+    event_id: UUID,
+    invite_id: UUID,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+) -> Response:
+    revoke_staff_invite(session, current_user, event_id, invite_id)
+    logger.info("User %s revoked staff invite %s for event %s", current_user.uuid, invite_id, event_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/{event_id}/staff/me", status_code=status.HTTP_204_NO_CONTENT)
+def leave_event_endpoint(
+    event_id: UUID,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+) -> Response:
+    """Check-in staff remove themselves from this event."""
+    leave_event(session, current_user, event_id)
+    logger.info("User %s left check-in staff for event %s", current_user.uuid, event_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/{event_id}/staff/{user_id}", response_model=StaffMember, status_code=status.HTTP_201_CREATED)
 def add_staff_endpoint(
     event_id: UUID,
@@ -185,3 +264,36 @@ def my_staff_events(
 ) -> list[StaffEvent]:
     """Events the current user was added to as check-in staff (for the staff app's event picker)."""
     return events_i_staff(session, current_user)
+
+
+# ---------------------------------------------------------------------------
+# Accepting a staff invite (the person who got the email)
+# ---------------------------------------------------------------------------
+
+@staff_invites_router.get("/{token}", response_model=StaffInvitePreview)
+def preview_staff_invite_endpoint(
+    token: str,
+    session: Session = Depends(get_session),
+) -> StaffInvitePreview:
+    """
+    Details for the invite page. No login needed, so the page can show the
+    event and invited email before asking the person to log in or sign up.
+    404 if revoked or replaced, 410 if expired or already accepted.
+    """
+    return preview_staff_invite(session, token)
+
+
+@staff_invites_router.post("/{token}/accept", response_model=StaffEvent)
+def accept_staff_invite_endpoint(
+    token: str,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+) -> StaffEvent:
+    """
+    Become check-in staff for the event. The logged-in account's email must
+    match the invited email (403 otherwise). The event then appears in
+    ``GET /check-in/events``.
+    """
+    event = accept_staff_invite(session, current_user, token)
+    logger.info("User %s accepted a staff invite for event %s", current_user.uuid, event.event_id)
+    return event
