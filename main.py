@@ -65,23 +65,22 @@ app.add_middleware(
     compresslevel=5,
 )
 
-# CORS middleware
+ALLOWED_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv(
+        "ALLOWED_ORIGINS",
+        ""
+    ).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "https://evvnt-ticketer.netlify.app",
-        "http://localhost:4200",
-        "http://localhost:4300",
-        # "https://myevvnt-ng.netlify.app",
-        # "https://myevvnt-admin.netlify.app",
-        "https://myevvnt-admin.netlify.app"
-        "https://myevvnt.netlify.app"
-    ],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
-
 
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
