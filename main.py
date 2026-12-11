@@ -74,6 +74,7 @@ app.add_middleware(
         "http://localhost:4300",
         # "https://myevvnt-ng.netlify.app",
         # "https://myevvnt-admin.netlify.app",
+        "https://myevvnt-admin.netlify.app/"
         "https://myevvnt.netlify.app"
     ],
     allow_credentials=True,
