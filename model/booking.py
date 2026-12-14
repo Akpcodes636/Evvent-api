@@ -255,5 +255,9 @@ class Payout(SQLModel, table=True):
         ),
     )
 
-    organizer: User = Relationship()
+    organizer: User = Relationship(
+        sa_relationship_kwargs={
+           "foreign_keys": "[Payout.organizer_id]",
+         }
+    )
     event: Event | None = Relationship()
