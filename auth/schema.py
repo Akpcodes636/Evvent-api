@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 from model.user import AccountType
+from utils.phone import Phone
 
 SELF_REGISTERABLE_TYPES = {AccountType.individual, AccountType.organization}
 
@@ -11,7 +12,7 @@ class RegisterRequest(BaseModel):
     email: EmailStr = Field(examples=["john@example.com"])
     first_name: str = Field(min_length=1, max_length=100, examples=["John"])
     last_name: str = Field(min_length=1, max_length=100, examples=["Doe"])
-    phone: str = Field(min_length=1, max_length=32, examples=["+2348012345678"])
+    phone: Phone = Field(examples=["+2348012345678"])
     password: str = Field(min_length=8, max_length=128, examples=["Password123!"])
     account_type: AccountType = Field(
         description="Choose 'individual' for a personal account or 'organization' for a registered business account.",
@@ -38,7 +39,7 @@ class AdminRegisterRequest(BaseModel):
     email: EmailStr
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
-    phone: str = Field(min_length=1, max_length=32)
+    phone: Phone = Field(examples=["+2348012345678"])
     password: str = Field(min_length=8, max_length=128)
 
 
@@ -67,7 +68,7 @@ class UpdateProfileRequest(BaseModel):
     first_name: str | None = Field(default=None, min_length=1, max_length=100)
     last_name: str | None = Field(default=None, min_length=1, max_length=100)
     email: EmailStr | None = None
-    phone: str | None = Field(default=None, min_length=1, max_length=32)
+    phone: Phone | None = Field(default=None, examples=["+2348012345678"])
     organization: str | None = Field(default=None, max_length=200)
 
 

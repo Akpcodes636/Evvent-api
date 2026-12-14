@@ -43,6 +43,9 @@ class AdminOrderListItem(OrderListItem):
     attendees: list[AttendeeDetailResponse]
 
 
+class OrganizerPayoutRequest(BaseModel):
+    amount: NairaIn = Field(gt=0)
+
 class FinanceStats(BaseModel):
     total_revenue: NairaOut
     available_balance: NairaOut
@@ -61,15 +64,18 @@ class PayoutListItem(BaseModel):
     type: str = "payout"
 
 
-class PayoutCreate(BaseModel):
-    host_id: UUID
-    event_id: UUID | None = None
-    amount: NairaIn = Field(gt=0)
+# class PayoutCreate(BaseModel):
+#     host_id: UUID
+#     event_id: UUID | None = None
+#     amount: NairaIn = Field(gt=0)
 
 
-class PayoutStatusUpdate(BaseModel):
-    status: PayoutStatus
+# class PayoutStatusUpdate(BaseModel):
+#     status: PayoutStatus
 
+
+class PayoutRejectionRequest(BaseModel):
+    reason: str = Field(min_length=5, max_length=500)
 
 class HostListItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)

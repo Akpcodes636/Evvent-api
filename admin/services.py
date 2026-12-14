@@ -12,6 +12,7 @@ from model.event import Event, EventStatus, TicketType
 from model.user import AccountType, User
 
 
+
 def _scoped_event_ids(
     session: Session,
     user: User,
@@ -57,7 +58,7 @@ def _sum_commission(
     session: Session,
     event_ids: list[UUID],
 ) -> int:
-    """Total platform commission on the completed orders of these events."""
+    """Total recorded platform commission from completed payments."""
     if not event_ids:
         return 0
 
@@ -66,10 +67,29 @@ def _sum_commission(
         .join(Order, Payment.order_id == Order.uuid)
         .where(
             Order.event_id.in_(event_ids),
+            Payment.status == PaymentStatus.completed,
             Order.status == OrderStatus.completed,
         )
     ).one()
 
+
+def _sum_completed_payments(
+    session: Session,
+    event_ids: list[UUID],
+) -> int:
+    """Total gross revenue from completed payments for an organizer."""
+    if not event_ids:
+        return 0
+
+    return session.exec(
+        select(func.coalesce(func.sum(Payment.amount), 0))
+        .join(Order, Payment.order_id == Order.uuid)
+        .where(
+            Order.event_id.in_(event_ids),
+            Order.status == OrderStatus.completed,
+            Payment.status == PaymentStatus.completed,
+        )
+    ).one()
 
 def get_dashboard_stats(
     session: Session,
@@ -226,36 +246,56 @@ def get_finance_stats(
     """Return financial statistics for an admin or host."""
     event_ids = _scoped_event_ids(session, user)
 
-    total_revenue = _sum_orders(
-        session,
-        event_ids,
-        OrderStatus.completed,
-    )
-
     pending = _sum_orders(
         session,
         event_ids,
         OrderStatus.pending,
     )
 
-    payout_query = select(
-        func.coalesce(func.sum(Payout.amount), 0)
-    )
-    commission = 0
-
     if user.account_type == AccountType.admin:
-        payout_query = payout_query.where(
-            Payout.status == PayoutStatus.paid
+        # Preserve the existing admin finance calculation for now.
+        total_revenue = _sum_orders(
+            session,
+            event_ids,
+            OrderStatus.completed,
         )
-    else:
-        # An organizer can't withdraw the platform's commission, or money
-        # already set aside for a payout that hasn't been sent yet.
-        payout_query = payout_query.where(
-            Payout.organizer_id == user.uuid
-        )
-        commission = _sum_commission(session, event_ids)
 
-    payouts = session.exec(payout_query).one()
+        payouts = session.exec(
+            select(func.coalesce(func.sum(Payout.amount), 0))
+            .where(Payout.status == PayoutStatus.paid)
+        ).one()
+
+        available_balance = total_revenue - payouts
+
+    else:
+        # Organizer earnings are based on completed payments.
+        total_revenue = _sum_completed_payments(
+            session,
+            event_ids,
+        )
+
+        commission = _sum_commission(
+            session,
+            event_ids,
+        )
+
+        # These statuses represent money already paid or reserved.
+        reserved_statuses = [
+            PayoutStatus.pending,
+            PayoutStatus.approved,
+            PayoutStatus.processing,
+            PayoutStatus.paid,
+        ]
+
+        payouts = session.exec(
+            select(func.coalesce(func.sum(Payout.amount), 0))
+            .where(
+                Payout.organizer_id == user.uuid,
+                Payout.status.in_(reserved_statuses),
+            )
+        ).one()
+
+        available_balance = total_revenue - commission - payouts
 
     if event_ids is not None:
         total_events = len(event_ids)
@@ -266,11 +306,10 @@ def get_finance_stats(
 
     return FinanceStats(
         total_revenue=total_revenue,
-        available_balance=total_revenue - commission - payouts,
+        available_balance=available_balance,
         pending=pending,
         total_events=total_events,
     )
-
 
 def list_payouts(
     session: Session,
@@ -291,65 +330,228 @@ def list_payouts(
     return list(session.exec(query).all())
 
 
-def create_payout(
+
+def request_organizer_payout(
     session: Session,
+    user: User,
     *,
-    host_id: UUID,
-    event_id: UUID | None,
     amount: int,
 ) -> Payout:
-    """Create a payout for a host."""
-    host = session.get(User, host_id)
+    """
+    Create a payout request for the authenticated organizer.
 
-    if not host or host.account_type == AccountType.admin:
+    The organizer's user row is locked while calculating the balance
+    and creating the payout, preventing concurrent requests from
+    reserving the same funds.
+    """
+
+    # Validate the amount at the service layer as well.
+    if amount <= 0:
         raise AppError(
-            "Host not found",
-            status_code=404,
+            "Payout amount must be greater than zero",
+            status_code=400,
         )
 
-    if event_id and not session.get(Event, event_id):
-        raise AppError(
-            "Event not found",
-            status_code=404,
+    try:
+        # Lock and refresh the organizer row.
+        organizer = session.exec(
+            select(User)
+            .where(User.uuid == user.uuid)
+            .execution_options(populate_existing=True)
+            .with_for_update()
+        ).first()
+
+        if not organizer:
+            raise AppError(
+                "Organizer account not found",
+                status_code=404,
+            )
+
+        if organizer.account_type not in (
+            AccountType.individual,
+            AccountType.organization,
+        ):
+            raise AppError(
+                "Only organizers can request payouts",
+                status_code=403,
+            )
+
+        # Require previously resolved and saved bank details.
+        if not all((
+            organizer.bank_name,
+            organizer.bank_code,
+            organizer.bank_account_number,
+            organizer.bank_account_name,
+        )):
+            raise AppError(
+                "Please add and verify your bank account before requesting a payout",
+                status_code=400,
+            )
+
+        # Calculate the organizer's current earnings.
+        event_ids = _scoped_event_ids(session, organizer)
+
+        total_revenue = _sum_completed_payments(
+            session,
+            event_ids,
         )
 
-    payout = Payout(
-        organizer_id=host_id,
-        event_id=event_id,
-        amount=amount,
-    )
+        commission = _sum_commission(
+            session,
+            event_ids,
+        )
 
-    session.add(payout)
-    session.commit()
-    session.refresh(payout)
+        reserved_statuses = [
+            PayoutStatus.pending,
+            PayoutStatus.approved,
+            PayoutStatus.processing,
+            PayoutStatus.paid,
+        ]
 
-    return payout
+        reserved_amount = session.exec(
+            select(func.coalesce(func.sum(Payout.amount), 0))
+            .where(
+                Payout.organizer_id == organizer.uuid,
+                Payout.status.in_(reserved_statuses),
+            )
+        ).one()
 
+        available_balance = (
+            total_revenue
+            - commission
+            - reserved_amount
+        )
 
-def update_payout_status(
+        if amount > available_balance:
+            raise AppError(
+                "Insufficient available balance for this payout request",
+                status_code=400,
+            )
+
+        # Snapshot the verified bank details.
+        payout = Payout(
+            organizer_id=organizer.uuid,
+            event_id=None,
+            amount=amount,
+            status=PayoutStatus.pending,
+            bank_name=organizer.bank_name,
+            bank_code=organizer.bank_code,
+            bank_account_number=organizer.bank_account_number,
+            bank_account_name=organizer.bank_account_name,
+        )
+
+        session.add(payout)
+        session.commit()
+        session.refresh(payout)
+
+        return payout
+
+    except Exception:
+        session.rollback()
+        raise
+
+def approve_payout(
     session: Session,
     payout_id: UUID,
     *,
-    status: PayoutStatus,
+    admin: User,
 ) -> Payout:
-    """Update the status of a payout."""
-    payout = session.get(Payout, payout_id)
+    """Approve a pending payout request."""
 
-    if not payout:
-        raise AppError(
-            "Payout not found",
-            status_code=404,
-        )
+    try:
+        if admin.account_type != AccountType.admin:
+            raise AppError(
+                "Only administrators can approve payouts",
+                status_code=403,
+            )
 
-    payout.status = status
-    payout.updated_at = datetime.utcnow()
+        payout = session.exec(
+            select(Payout)
+            .where(Payout.uuid == payout_id)
+            .execution_options(populate_existing=True)
+            .with_for_update()
+        ).first()
 
-    session.add(payout)
-    session.commit()
-    session.refresh(payout)
+        if not payout:
+            raise AppError(
+                "Payout not found",
+                status_code=404,
+            )
 
-    return payout
+        if payout.status != PayoutStatus.pending:
+            raise AppError(
+                "Only pending payouts can be approved",
+                status_code=400,
+            )
 
+        now = datetime.utcnow()
+
+        payout.status = PayoutStatus.approved
+        payout.approved_by = admin.uuid
+        payout.approved_at = now
+        payout.updated_at = now
+
+        session.add(payout)
+        session.commit()
+        session.refresh(payout)
+
+        return payout
+
+    except Exception:
+        session.rollback()
+        raise
+
+def reject_payout(
+    session: Session,
+    payout_id: UUID,
+    *,
+    reason: str,
+) -> Payout:
+    """Reject a pending payout request."""
+
+    try:
+        payout = session.exec(
+            select(Payout)
+            .where(Payout.uuid == payout_id)
+            .execution_options(populate_existing=True)
+            .with_for_update()
+        ).first()
+
+        if not payout:
+            raise AppError(
+                "Payout not found",
+                status_code=404,
+            )
+
+        if payout.status != PayoutStatus.pending:
+            raise AppError(
+                "Only pending payouts can be rejected",
+                status_code=400,
+            )
+
+        reason = reason.strip()
+
+        if len(reason) < 5:
+            raise AppError(
+                "Please provide a meaningful rejection reason",
+                status_code=400,
+            )
+
+        now = datetime.utcnow()
+
+        payout.status = PayoutStatus.rejected
+        payout.failure_reason = reason
+        payout.updated_at = now
+
+        session.add(payout)
+        session.commit()
+        session.refresh(payout)
+
+        return payout
+
+    except Exception:
+        session.rollback()
+        raise
 
 def list_hosts(session: Session) -> list[User]:
     """Return all individual and organization accounts (non-admin users)."""
@@ -376,3 +578,4 @@ def get_host(
         )
 
     return host
+

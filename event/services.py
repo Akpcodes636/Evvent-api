@@ -442,6 +442,49 @@ def get_event(
 # ============================================================
 
 
+def _filtered_events_query(
+    *,
+    location: str | None = None,
+    category_id: UUID | None = None,
+    search: str | None = None,
+    event_type: str | None = None,
+    status: EventStatus | None = None,
+    featured: bool | None = None,
+    host_id: UUID | None = None,
+):
+    query = select(Event)
+
+    if location:
+        query = query.where(Event.location.ilike(f"%{location}%"))
+
+    if search:
+        query = query.where(Event.title.ilike(f"%{search}%"))
+
+    if event_type:
+        query = query.where(Event.event_type == event_type)
+
+    if status is not None:
+        query = query.where(Event.status == status)
+
+    if featured is not None:
+        query = query.where(Event.featured == featured)
+
+    if host_id:
+        query = query.where(Event.organizer_id == host_id)
+
+    if category_id:
+        query = (
+            query
+            .join(
+                EventCategoryLink,
+                EventCategoryLink.event_id == Event.uuid,
+            )
+            .where(EventCategoryLink.category_id == category_id)
+        )
+
+    return query
+
+
 def list_events(
     session: Session,
     *,
@@ -453,64 +496,17 @@ def list_events(
     featured: bool | None = None,
     host_id: UUID | None = None,
 ) -> list[Event]:
-
-    query = select(Event)
-
-    if location:
-        query = query.where(
-            Event.location.ilike(
-                f"%{location}%"
-            )
-        )
-
-    if search:
-        query = query.where(
-            Event.title.ilike(
-                f"%{search}%"
-            )
-        )
-
-    if event_type:
-        query = query.where(
-            Event.event_type == event_type
-        )
-
-    if status:
-        query = query.where(
-            Event.status == status
-        )
-
-    if featured is not None:
-        query = query.where(
-            Event.featured == featured
-        )
-
-    if host_id:
-        query = query.where(
-            Event.organizer_id == host_id
-        )
-
-    if category_id:
-        query = (
-            query
-            .join(
-                EventCategoryLink,
-                EventCategoryLink.event_id
-                == Event.uuid,
-            )
-            .where(
-                EventCategoryLink.category_id
-                == category_id
-            )
-        )
-
-    query = query.order_by(
-        Event.event_date
+    query = _filtered_events_query(
+        location=location,
+        category_id=category_id,
+        search=search,
+        event_type=event_type,
+        status=status,
+        featured=featured,
+        host_id=host_id,
     )
+    return list(session.exec(query.order_by(Event.event_date)).all())
 
-    return list(
-        session.exec(query).all()
-    )
 
 def list_events_paginated(
     session: Session,
@@ -523,55 +519,29 @@ def list_events_paginated(
     event_type: str | None = None,
     status: EventStatus | None = None,
     featured: bool | None = None,
+    host_id: UUID | None = None,
 ) -> tuple[list[Event], int]:
-    query = select(Event)
-
-    if location:
-        query = query.where(
-            Event.location.ilike(f"%{location}%")
-        )
-
-    if search:
-        query = query.where(
-            Event.title.ilike(f"%{search}%")
-        )
-
-    if event_type:
-        query = query.where(Event.event_type == event_type)
-
-    if status is not None:
-        query = query.where(Event.status == status)
-
-    if featured is not None:
-        query = query.where(Event.featured == featured)
-
-    if category_id:
-        query = (
-            query
-            .join(
-                EventCategoryLink,
-                EventCategoryLink.event_id == Event.uuid,
-            )
-            .where(EventCategoryLink.category_id == category_id)
-        )
+    query = _filtered_events_query(
+        location=location,
+        category_id=category_id,
+        search=search,
+        event_type=event_type,
+        status=status,
+        featured=featured,
+        host_id=host_id,
+    )
 
     # Count all matching events before applying pagination.
-    count_query = (
-        select(func.count())
-        .select_from(query.order_by(None).subquery())
-    )
+    count_query = select(func.count()).select_from(query.subquery())
     total = session.exec(count_query).one()
 
     # Retrieve only the requested page from the database.
-    offset = (page_num - 1) * page_size
-
     paginated_query = (
         query
         .order_by(Event.event_date, Event.uuid)
-        .offset(offset)
+        .offset((page_num - 1) * page_size)
         .limit(page_size)
     )
-
     events = list(session.exec(paginated_query).all())
 
     return events, total

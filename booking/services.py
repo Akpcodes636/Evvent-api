@@ -4,6 +4,7 @@ import uuid as _uuid
 from datetime import datetime, timedelta
 
 import httpx
+from pydantic import ValidationError
 from sqlmodel import Session, select
 
 from booking.schema import AttendeeDetailCreate, CartAttendee, CartItemCreate, CartItemUpdate
@@ -172,28 +173,126 @@ def get_booking_attendees(
     )
 
 
-def cancel_booking(session: Session, user: User, order_id: _uuid.UUID) -> Order:
-    order = get_booking(session, user, order_id)
-    if order.status in (OrderStatus.cancelled, OrderStatus.refunded):
-        raise AppError(f"Booking is already {order.status.value}", status_code=400)
+def cancel_booking(
+    session: Session,
+    user: User,
+    order_id: _uuid.UUID,
+) -> Order:
+    """
+    Cancel an eligible booking belonging to the authenticated buyer.
 
-    if order.status == OrderStatus.completed:
-        order.ticket_type.sold_quantity = max(
-            0, order.ticket_type.sold_quantity - order.quantity
-        )
-        session.add(order.ticket_type)
-        order.status = OrderStatus.refunded
-        if order.payment:
-            order.payment.status = PaymentStatus.refunded
-            session.add(order.payment)
-    else:
-        order.status = OrderStatus.cancelled
+    Paid bookings require the separate refund workflow.
+    """
 
-    order.updated_at = datetime.utcnow()
-    session.add(order)
-    session.commit()
-    session.refresh(order)
-    return order
+    try:
+        # Lock the order to prevent concurrent cancellation attempts.
+        order = session.exec(
+            select(Order)
+            .where(Order.uuid == order_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).first()
+
+        if not order:
+            raise AppError("Booking not found", status_code=404)
+
+        # Only the buyer can use the customer cancellation endpoint.
+        if order.user_id != user.uuid:
+            raise AppError(
+                "You can only cancel your own bookings",
+                status_code=403,
+            )
+
+        if order.status in (
+            OrderStatus.cancelled,
+            OrderStatus.refunded,
+        ):
+            raise AppError(
+                f"Booking is already {order.status.value}",
+                status_code=400,
+            )
+
+        if order.checked_in:
+            raise AppError(
+                "A checked-in booking cannot be cancelled",
+                status_code=400,
+            )
+
+        if order.status == OrderStatus.pending:
+
+            # A payment attempt may still succeed asynchronously.
+            if order.paystack_reference:
+                raise AppError(
+                    "This booking has a payment attempt awaiting resolution. "
+                    "Please check your payment status before cancelling.",
+                    status_code=409,
+                )
+
+            # Pending orders have not consumed ticket inventory.
+            order.status = OrderStatus.cancelled
+
+        elif order.status == OrderStatus.completed:
+
+            # A completed paid booking requires a real provider refund.
+            if not order.is_free or order.total_amount != 0:
+                raise AppError(
+                    "Paid bookings require a refund request. "
+                    "Cancellation is not available through this endpoint.",
+                    status_code=400,
+                )
+
+            # A free booking has no monetary refund to process.
+            payment = order.payment
+
+            if payment and payment.amount != 0:
+                raise AppError(
+                    "This booking has a payment record that requires review.",
+                    status_code=409,
+                )
+
+            # Lock ticket inventory before releasing the allocation.
+            ticket_type = session.exec(
+                select(TicketType)
+                .where(TicketType.uuid == order.ticket_type_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            ).first()
+
+            if not ticket_type:
+                raise AppError(
+                    "Ticket type not found",
+                    status_code=404,
+                )
+
+            if ticket_type.sold_quantity < order.quantity:
+                raise AppError(
+                    "Ticket inventory is inconsistent. Please contact support.",
+                    status_code=409,
+                )
+
+            ticket_type.sold_quantity -= order.quantity
+            session.add(ticket_type)
+
+            # Keep the zero-value payment as a historical record.
+            order.status = OrderStatus.cancelled
+
+        else:
+            raise AppError(
+                "This booking cannot be cancelled",
+                status_code=400,
+            )
+
+        order.updated_at = datetime.utcnow()
+        session.add(order)
+
+        session.commit()
+        session.refresh(order)
+
+        return order
+
+    except Exception:
+        session.rollback()
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -726,14 +825,18 @@ def checkout_cart_item(
                 status_code=400,
             )
         # confirm_email defaults to email so the validator passes
-        attendee_objs.append(
-            AttendeeDetailCreate(
+        try:
+            attendee = AttendeeDetailCreate(
                 full_name=raw["full_name"],
                 email=raw["email"],
                 confirm_email=raw["email"],
                 phone=raw["phone"],
             )
-        )
+        except ValidationError as exc:
+            # Carts saved before stricter validation may hold invalid data.
+            reason = exc.errors()[0]["msg"].removeprefix("Value error, ")
+            raise AppError(f"Attendee #{idx}: {reason}", status_code=400)
+        attendee_objs.append(attendee)
 
     order = create_booking(
         session,

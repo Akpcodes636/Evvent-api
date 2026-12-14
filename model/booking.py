@@ -26,8 +26,12 @@ class PaymentStatus(str, Enum):
 
 class PayoutStatus(str, Enum):
     pending = "pending"
+    approved = "approved"
+    processing = "processing"
     paid = "paid"
-
+    rejected = "rejected"
+    failed = "failed"
+    reversed = "reversed"
 
 class Cart(SQLModel, table=True):
     """
@@ -149,21 +153,106 @@ class Payment(SQLModel, table=True):
     order: Order = Relationship(back_populates="payment")
 
 
+
 class Payout(SQLModel, table=True):
     __tablename__ = "payouts"
 
-    uuid: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True, index=True)
-    organizer_id: uuid.UUID = Field(foreign_key="users.uuid", index=True)
-    event_id: uuid.UUID | None = Field(default=None, foreign_key="events.uuid", index=True)
+    uuid: uuid.UUID = Field(
+        default_factory=uuid.uuid4,
+        primary_key=True,
+        index=True,
+    )
+    organizer_id: uuid.UUID = Field(
+        foreign_key="users.uuid",
+        index=True,
+    )
+    event_id: uuid.UUID | None = Field(
+        default=None,
+        foreign_key="events.uuid",
+        index=True,
+    )
+
+    # All amounts are stored in integer kobo.
     amount: int = Field(ge=0)
+
     status: PayoutStatus = Field(
         default=PayoutStatus.pending,
-        sa_column=Column(SqlEnum(PayoutStatus, name="payout_status_enum"), nullable=False, index=True),
+        sa_column=Column(
+            SqlEnum(PayoutStatus, name="payout_status_enum"),
+            nullable=False,
+            index=True,
+        ),
     )
-    created_at: datetime = Field(default_factory=datetime.utcnow, sa_column=Column(DateTime, nullable=False))
+
+    # Bank account snapshot at payout request time.
+    bank_name: str | None = Field(
+        default=None,
+        sa_column=Column(String(150), nullable=True),
+    )
+    bank_code: str | None = Field(
+        default=None,
+        sa_column=Column(String(20), nullable=True),
+    )
+    bank_account_number: str | None = Field(
+        default=None,
+        sa_column=Column(String(10), nullable=True),
+    )
+    bank_account_name: str | None = Field(
+        default=None,
+        sa_column=Column(String(200), nullable=True),
+    )
+
+    # Paystack transfer information.
+    paystack_recipient_code: str | None = Field(
+        default=None,
+        sa_column=Column(String(100), nullable=True),
+    )
+    transfer_reference: str | None = Field(
+        default=None,
+        sa_column=Column(String(200), nullable=True, unique=True),
+    )
+    transfer_code: str | None = Field(
+        default=None,
+        sa_column=Column(String(100), nullable=True),
+    )
+
+    # Approval and processing audit information.
+    approved_by: uuid.UUID | None = Field(
+        default=None,
+        foreign_key="users.uuid",
+    )
+    approved_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime, nullable=True),
+    )
+    processing_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime, nullable=True),
+    )
+    paid_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime, nullable=True),
+    )
+    reversed_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime, nullable=True),
+    )
+    failure_reason: str | None = Field(
+        default=None,
+        sa_column=Column(String(500), nullable=True),
+    )
+
+    created_at: datetime = Field(
+        default_factory=datetime.utcnow,
+        sa_column=Column(DateTime, nullable=False),
+    )
     updated_at: datetime = Field(
         default_factory=datetime.utcnow,
-        sa_column=Column(DateTime, nullable=False, onupdate=datetime.utcnow),
+        sa_column=Column(
+            DateTime,
+            nullable=False,
+            onupdate=datetime.utcnow,
+        ),
     )
 
     organizer: User = Relationship()

@@ -1,7 +1,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session
 
 from admin.schema import (
@@ -13,12 +13,15 @@ from admin.schema import (
     HostUpdate,
     OrderListItem,
     OrderStats,
-    PayoutCreate,
+   
     PayoutListItem,
-    PayoutStatusUpdate,
+    PayoutRejectionRequest,
+   
+    OrganizerPayoutRequest,
 )
 from admin.services import (
-    create_payout,
+    approve_payout,
+    reject_payout,
     get_dashboard_stats,
     get_finance_stats,
     get_host,
@@ -26,7 +29,7 @@ from admin.services import (
     list_hosts,
     list_orders,
     list_payouts,
-    update_payout_status,
+    request_organizer_payout,
 )
 from auth.dependencies import require_roles, require_super_admin
 from auth.schema import (
@@ -42,13 +45,14 @@ from auth.services import (
     update_profile,
 )
 from booking.schema import AttendeeDetailResponse
-from booking.services import cancel_booking, get_booking
+from booking.services import get_booking
 from database.session import get_session
-from event.services import list_events
+from event.services import list_events_paginated
 from logger import logger
 from model.booking import Order, OrderStatus
 from model.event import EventStatus
 from model.user import AccountType, User
+from utils.pagination import Page, PageNum, PageSize
 
 
 router = APIRouter(
@@ -93,14 +97,16 @@ def dashboard(
 
 @router.get(
     "/events",
-    response_model=list[AdminEventListItem],
+    response_model=Page[AdminEventListItem],
 )
 def manage_events(
     search: str | None = None,
     status: EventStatus | None = None,
+    page: int = PageNum,
+    page_size: int = PageSize,
     session: Session = Depends(get_session),
     current_user: User = Depends(_dashboard_roles),
-) -> list[AdminEventListItem]:
+) -> Page[AdminEventListItem]:
 
     host_id = (
         None
@@ -108,14 +114,16 @@ def manage_events(
         else current_user.uuid
     )
 
-    events = list_events(
+    events, total = list_events_paginated(
         session,
+        page_num=page,
+        page_size=page_size,
         search=search,
         status=status,
         host_id=host_id,
     )
 
-    return [
+    items = [
         AdminEventListItem(
             uuid=event.uuid,
             title=event.title,
@@ -129,6 +137,8 @@ def manage_events(
         )
         for event in events
     ]
+
+    return Page.build(items, total=total, page=page, page_size=page_size)
 
 
 @router.get(
@@ -202,24 +212,21 @@ def get_order(
 )
 def refund_order(
     order_id: UUID,
-    session: Session = Depends(get_session),
-    current_user: User = Depends(_dashboard_roles),
-) -> AdminOrderListItem:
+    current_user: User = Depends(_admin_only),
+):
+    """
+    Refund processing is temporarily unavailable.
 
-    order = cancel_booking(
-        session,
-        current_user,
-        order_id,
+    A real refund must be confirmed by the payment provider
+    before the order and payment records are updated.
+    """
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail=(
+            "Refund processing is not yet implemented. "
+            "No money has been refunded and no booking status was changed."
+        ),
     )
-
-    logger.info(
-        "User %s refunded order %s",
-        current_user.uuid,
-        order_id,
-    )
-
-    return _admin_order_item(order)
-
 
 @router.get(
     "/finance",
@@ -264,76 +271,66 @@ def payouts(
 
 
 @router.post(
-    "/finance/payouts",
+    "/finance/payouts/{payout_id}/approve",
     response_model=PayoutListItem,
 )
-def create_payout_endpoint(
-    data: PayoutCreate,
+def approve_payout_endpoint(
+    payout_id: UUID,
     session: Session = Depends(get_session),
     current_user: User = Depends(_admin_only),
 ) -> PayoutListItem:
 
-    payout = create_payout(
+    payout = approve_payout(
         session,
-        **data.model_dump(),
+        payout_id,
+        admin=current_user,
     )
 
     logger.info(
-        "Admin %s created payout %s for host %s",
+        "Admin %s approved payout %s",
         current_user.uuid,
         payout.uuid,
-        data.host_id,
     )
 
     return PayoutListItem(
         uuid=payout.uuid,
         date=payout.created_at,
-        event=(
-            payout.event.title
-            if payout.event
-            else None
-        ),
+        event=None,
         amount=payout.amount,
         status=payout.status,
     )
 
 
-@router.patch(
-    "/finance/payouts/{payout_id}",
+@router.post(
+    "/finance/payouts/{payout_id}/reject",
     response_model=PayoutListItem,
 )
-def update_payout_status_endpoint(
+def reject_payout_endpoint(
     payout_id: UUID,
-    data: PayoutStatusUpdate,
+    data: PayoutRejectionRequest,
     session: Session = Depends(get_session),
     current_user: User = Depends(_admin_only),
 ) -> PayoutListItem:
 
-    payout = update_payout_status(
+    payout = reject_payout(
         session,
         payout_id,
-        status=data.status,
+        reason=data.reason,
     )
 
     logger.info(
-        "Admin %s set payout %s status to %s",
+        "Admin %s rejected payout %s",
         current_user.uuid,
-        payout_id,
-        data.status,
+        payout.uuid,
     )
 
     return PayoutListItem(
         uuid=payout.uuid,
         date=payout.created_at,
-        event=(
-            payout.event.title
-            if payout.event
-            else None
-        ),
+        event=None,
         amount=payout.amount,
         status=payout.status,
     )
-
 
 @router.get(
     "/hosts",
@@ -490,4 +487,62 @@ def organizer_orders(
     return [
         OrderListItem(**_order_fields(order))
         for order in list_orders(session, current_user, status=status)
+    ]
+
+
+@organizer_router.post(
+    "/payouts",
+    response_model=PayoutListItem,
+    status_code=201,
+)
+def organizer_request_payout(
+    data: OrganizerPayoutRequest,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(_organizer_only),
+) -> PayoutListItem:
+    """Request a payout from the organizer's combined event balance."""
+
+    payout = request_organizer_payout(
+        session,
+        current_user,
+        amount=data.amount,
+    )
+
+    logger.info(
+        "Organizer %s requested payout %s",
+        current_user.uuid,
+        payout.uuid,
+    )
+
+    return PayoutListItem(
+        uuid=payout.uuid,
+        date=payout.created_at,
+        event=None,
+        amount=payout.amount,
+        status=payout.status,
+    )
+
+@organizer_router.get(
+    "/payouts",
+    response_model=list[PayoutListItem],
+)
+def organizer_payouts(
+    session: Session = Depends(get_session),
+    current_user: User = Depends(_organizer_only),
+) -> list[PayoutListItem]:
+    """List payout requests belonging to the authenticated organizer."""
+
+    return [
+        PayoutListItem(
+            uuid=payout.uuid,
+            date=payout.created_at,
+            event=(
+                payout.event.title
+                if payout.event
+                else None
+            ),
+            amount=payout.amount,
+            status=payout.status,
+        )
+        for payout in list_payouts(session, current_user)
     ]

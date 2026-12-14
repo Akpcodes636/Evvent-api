@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from model.booking import OrderStatus, PaymentStatus
 from utils.money import NairaOut
+from utils.phone import Phone, OptionalPhone
 
 
 # ---------------------------------------------------------------------------
@@ -17,9 +18,7 @@ class AttendeeDetailCreate(BaseModel):
     # last_name: str = Field(min_length=1, max_length=100, examples=["Doe"])
     email: EmailStr = Field(examples=["john@example.com"])
     confirm_email: EmailStr = Field(examples=["john@example.com"])
-    phone: str = Field(
-        min_length=7,
-        max_length=32,
+    phone: Phone = Field(
         examples=["+2348012345678"],
         description="Attendee's phone number",
     )
@@ -176,7 +175,7 @@ class CartAttendee(BaseModel):
 
     full_name: str | None = None
     email: str | None = None
-    phone: str | None = None
+    phone: OptionalPhone = None
 
 
 class CartItemCreate(BaseModel):

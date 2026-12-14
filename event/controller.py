@@ -37,7 +37,7 @@ from event.services import (
     list_categories,
     list_event_attendees,
     list_event_orders,
-    list_events,
+    list_events_paginated,
     publish_event,
     recommend_events_for_user,
     update_event,
@@ -47,6 +47,7 @@ from logger import logger
 from model.event import EventStatus, EventType
 from model.user import AccountType, User
 from utils.cloudinary import upload_image
+from utils.pagination import Page, PageNum, PageSize
 
 
 router = APIRouter(
@@ -204,7 +205,7 @@ async def create_event_endpoint(
 
 @router.get(
     "/",
-    response_model=list[EventListItem],
+    response_model=Page[EventListItem],
 )
 def list_events_endpoint(
     location: str | None = None,
@@ -212,11 +213,15 @@ def list_events_endpoint(
     search: str | None = None,
     event_type: EventType | None = None,
     featured: bool | None = None,
+    page: int = PageNum,
+    page_size: int = PageSize,
     session: Session = Depends(get_session),
-) -> list[EventListItem]:
+) -> Page[EventListItem]:
 
-    events = list_events(
+    events, total = list_events_paginated(
         session,
+        page_num=page,
+        page_size=page_size,
         location=location,
         category_id=category_id,
         search=search,
@@ -225,10 +230,12 @@ def list_events_endpoint(
         featured=featured,
     )
 
-    return [
-        _to_list_item(event)
-        for event in events
-    ]
+    return Page.build(
+        [_to_list_item(event) for event in events],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.get(
@@ -262,23 +269,29 @@ def list_recommended_events_endpoint(
 
 @router.get(
     "/me",
-    response_model=list[EventListItem],
+    response_model=Page[EventListItem],
 )
 def list_my_events_endpoint(
+    page: int = PageNum,
+    page_size: int = PageSize,
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
-) -> list[EventListItem]:
-    """Return all events owned by the authenticated user (all statuses)."""
+) -> Page[EventListItem]:
+    """Return events owned by the authenticated user (all statuses), one page at a time."""
 
-    events = list_events(
+    events, total = list_events_paginated(
         session,
+        page_num=page,
+        page_size=page_size,
         host_id=current_user.uuid,
     )
 
-    return [
-        _to_list_item(event)
-        for event in events
-    ]
+    return Page.build(
+        [_to_list_item(event) for event in events],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.get(
