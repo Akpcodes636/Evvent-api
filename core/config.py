@@ -4,7 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     DATABASE_URL: str
-    RESET_TOKEN_EXPIRES_MINUTES: int = 1440 
+    RESET_TOKEN_EXPIRES_MINUTES: int = 10
     JWT_SECRET: str = "change-this-development-secret-before-production"
     ACCESS_TOKEN_EXPIRES_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRES_DAYS: int = 30

@@ -394,29 +394,6 @@ def set_admin_password(
     return admin
 
 
-def update_bank_details(
-    session: Session,
-    user: User,
-    *,
-    bank_code: str,
-    bank_account_number: str,
-) -> User:
-    """Save a bank account, using the bank and account names Paystack returns."""
-    account = resolve_account(bank_account_number, bank_code)
-
-    user.bank_name = account["bank_name"]
-    user.bank_code = account["bank_code"]
-    user.bank_account_number = account["bank_account_number"]
-    user.bank_account_name = account["bank_account_name"]
-    user.updated_at = datetime.utcnow()
-
-    session.add(user)
-    session.commit()
-    session.refresh(user)
-
-    return user
-
-
 def _hash_refresh_token(
     token: str,
 ) -> str:
@@ -593,5 +570,50 @@ def authenticate_admin(
             "Administrator access only.",
             status_code=403,
         )
+
+    return user
+
+
+
+def update_bank_details(
+    session: Session,
+    user: User,
+    *,
+    bank_code: str,
+    bank_account_number: str,
+) -> User:
+    """
+    Resolve and save an organizer's bank account.
+
+    Every new submission requires administrator verification.
+    Previous approval is cleared whenever bank details are changed.
+    """
+
+    account = resolve_account(
+        bank_account_number,
+        bank_code,
+    )
+
+    now = datetime.utcnow()
+
+    user.bank_name = account["bank_name"]
+    user.bank_code = account["bank_code"]
+    user.bank_account_number = account["bank_account_number"]
+    user.bank_account_name = account["bank_account_name"]
+
+    # Require fresh administrator review.
+    user.bank_verification_status = "pending"
+    user.bank_submitted_at = now
+
+    # Clear previous verification.
+    user.bank_verified_at = None
+    user.bank_verified_by = None
+    user.bank_rejection_reason = None
+
+    user.updated_at = now
+
+    session.add(user)
+    session.commit()
+    session.refresh(user)
 
     return user

@@ -288,10 +288,11 @@ def _render_forgot_password_email(
     )
 
     body_html = (
-        _heading("Reset your password.")
+        _heading("Reset your Password with the Link Below")
         + _lead(
-            f"Hi {_e(first_name)}, use the button below to choose a new password. "
-            f"The link expires in {int(expires_minutes)} minutes."
+            f"Hi {_e(first_name)}, thank you for choosing Evvent. "
+            "We received a request to reset your password — use the button "
+            f"below to choose a new one. This link expires in {int(expires_minutes)} minutes."
         )
         + _button("Reset password", reset_link)
         # + _p("Or use this reset code:", center=True)

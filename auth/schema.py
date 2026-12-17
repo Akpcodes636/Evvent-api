@@ -133,10 +133,19 @@ class UserResponse(BaseModel):
     account_type: AccountType
     is_super_admin: bool = False
     organization: str | None = None
+
+    # Bank account details
     bank_name: str | None = None
     bank_code: str | None = None
     bank_account_number: str | None = None
     bank_account_name: str | None = None
+
+    # Bank verification information
+    bank_verification_status: str = "not_submitted"
+    bank_submitted_at: datetime | None = None
+    bank_verified_at: datetime | None = None
+    bank_rejection_reason: str | None = None
+
     created_at: datetime
 
 

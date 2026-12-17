@@ -184,7 +184,7 @@ class Payout(SQLModel, table=True):
         ),
     )
 
-    # Bank account snapshot at payout request time.
+       # Bank account snapshot at payout request time.
     bank_name: str | None = Field(
         default=None,
         sa_column=Column(String(150), nullable=True),
@@ -202,6 +202,17 @@ class Payout(SQLModel, table=True):
         sa_column=Column(String(200), nullable=True),
     )
 
+    # Bank verification evidence captured when payout is requested.
+    bank_verified_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime, nullable=True),
+    )
+    bank_verified_by: uuid.UUID | None = Field(
+        default=None,
+        foreign_key="users.uuid",
+    )
+
+    # Paystack transfer information.
     # Paystack transfer information.
     paystack_recipient_code: str | None = Field(
         default=None,

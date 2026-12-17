@@ -7,6 +7,7 @@ from sqlmodel import Session, func, select
 
 from admin.schema import DashboardStats, FinanceStats, OrderStats
 from core.exceptions import AppError
+from logger import logger
 from model.booking import (
     Order,
     OrderStatus,
@@ -20,6 +21,7 @@ from model.user import AccountType, User
 from utils.paystack import (
     create_transfer_recipient,
     initiate_transfer,
+    resolve_account,
     verify_transfer,
 )
 
@@ -396,7 +398,15 @@ def request_organizer_payout(
             organizer.bank_account_name,
         )):
             raise AppError(
-                "Please add and verify your bank account before requesting a payout",
+                "Please add your bank account before requesting a payout",
+                status_code=400,
+            )
+
+        # Require an administrator to have verified the bank account first.
+        if organizer.bank_verification_status != "verified":
+            raise AppError(
+                "Your bank account must be verified by an administrator "
+                "before you can request a payout",
                 status_code=400,
             )
 
@@ -450,6 +460,8 @@ def request_organizer_payout(
             bank_code=organizer.bank_code,
             bank_account_number=organizer.bank_account_number,
             bank_account_name=organizer.bank_account_name,
+            bank_verified_at=organizer.bank_verified_at,
+            bank_verified_by=organizer.bank_verified_by,
         )
 
         session.add(payout)
@@ -588,6 +600,142 @@ def get_host(
             "Host not found",
             status_code=404,
         )
+
+    return host
+
+
+def list_bank_verifications(
+    session: Session,
+    *,
+    status: str | None = None,
+) -> list[User]:
+    """
+    List organizers' bank accounts for admin review.
+
+    Pass ``status`` (e.g. "pending") to filter by verification state.
+    Accounts that have never submitted bank details are excluded.
+    """
+    query = select(User).where(
+        User.account_type.in_(
+            [AccountType.individual, AccountType.organization]
+        ),
+        User.bank_account_number.is_not(None),
+    )
+
+    if status is not None:
+        query = query.where(User.bank_verification_status == status)
+
+    query = query.order_by(User.bank_submitted_at.desc())
+
+    return list(session.exec(query).all())
+
+
+def verify_host_bank_account(
+    session: Session,
+    host_id: UUID,
+    *,
+    admin: User,
+) -> User:
+    """
+    Verify an organizer's bank account through Paystack.
+
+    Re-resolves the saved account number against Paystack to confirm it is
+    still valid, refreshes the resolved account name, and records who
+    approved it. Only then can the organizer request a payout.
+    """
+    if admin.account_type != AccountType.admin:
+        raise AppError(
+            "Only administrators can verify bank accounts",
+            status_code=403,
+        )
+
+    host = get_host(session, host_id)
+
+    if not all((host.bank_code, host.bank_account_number)):
+        raise AppError(
+            "This organizer has not submitted bank details",
+            status_code=400,
+        )
+
+    # Confirm the account with Paystack at approval time.
+    account = resolve_account(
+        host.bank_account_number,
+        host.bank_code,
+    )
+
+    now = datetime.utcnow()
+
+    host.bank_name = account["bank_name"]
+    host.bank_code = account["bank_code"]
+    host.bank_account_number = account["bank_account_number"]
+    host.bank_account_name = account["bank_account_name"]
+
+    host.bank_verification_status = "verified"
+    host.bank_verified_at = now
+    host.bank_verified_by = admin.uuid
+    host.bank_rejection_reason = None
+    host.updated_at = now
+
+    session.add(host)
+    session.commit()
+    session.refresh(host)
+
+    logger.info(
+        "Admin %s verified bank account for organizer %s",
+        admin.uuid,
+        host.uuid,
+    )
+
+    return host
+
+
+def reject_host_bank_account(
+    session: Session,
+    host_id: UUID,
+    *,
+    admin: User,
+    reason: str,
+) -> User:
+    """Reject an organizer's submitted bank account with a reason."""
+    if admin.account_type != AccountType.admin:
+        raise AppError(
+            "Only administrators can reject bank accounts",
+            status_code=403,
+        )
+
+    reason = reason.strip()
+
+    if len(reason) < 5:
+        raise AppError(
+            "Please provide a meaningful rejection reason",
+            status_code=400,
+        )
+
+    host = get_host(session, host_id)
+
+    if not host.bank_account_number:
+        raise AppError(
+            "This organizer has not submitted bank details",
+            status_code=400,
+        )
+
+    now = datetime.utcnow()
+
+    host.bank_verification_status = "rejected"
+    host.bank_rejection_reason = reason
+    host.bank_verified_at = None
+    host.bank_verified_by = None
+    host.updated_at = now
+
+    session.add(host)
+    session.commit()
+    session.refresh(host)
+
+    logger.info(
+        "Admin %s rejected bank account for organizer %s",
+        admin.uuid,
+        host.uuid,
+    )
 
     return host
 

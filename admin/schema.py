@@ -89,6 +89,39 @@ class HostListItem(BaseModel):
     organization: str | None
     created_at: datetime
 
+    # Bank verification state (so admins can review payout eligibility)
+    bank_name: str | None = None
+    bank_account_number: str | None = None
+    bank_account_name: str | None = None
+    bank_verification_status: str = "not_submitted"
+    bank_submitted_at: datetime | None = None
+    bank_verified_at: datetime | None = None
+    bank_rejection_reason: str | None = None
+
+
+class BankVerificationItem(BaseModel):
+    """An organizer's bank account awaiting (or holding) admin verification."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    uuid: UUID
+    first_name: str
+    last_name: str
+    email: str
+    organization: str | None = None
+    bank_name: str | None = None
+    bank_code: str | None = None
+    bank_account_number: str | None = None
+    bank_account_name: str | None = None
+    bank_verification_status: str = "not_submitted"
+    bank_submitted_at: datetime | None = None
+    bank_verified_at: datetime | None = None
+    bank_rejection_reason: str | None = None
+
+
+class BankRejectionRequest(BaseModel):
+    reason: str = Field(min_length=5, max_length=500)
+
 
 class HostUpdate(BaseModel):
     first_name: str | None = Field(default=None, min_length=1, max_length=100)

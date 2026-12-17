@@ -7,21 +7,22 @@ from sqlmodel import Session
 from admin.schema import (
     AdminEventListItem,
     AdminOrderListItem,
+    BankRejectionRequest,
+    BankVerificationItem,
     DashboardStats,
     FinanceStats,
     HostListItem,
     HostUpdate,
     OrderListItem,
     OrderStats,
-   
     PayoutListItem,
     PayoutRejectionRequest,
-   
     OrganizerPayoutRequest,
 )
 from admin.services import (
     approve_payout,
     initiate_payout_transfer,
+    reconcile_organizer_payout,
     reject_payout,
     get_dashboard_stats,
     get_finance_stats,
@@ -31,6 +32,9 @@ from admin.services import (
     list_orders,
     list_payouts,
     request_organizer_payout,
+    verify_host_bank_account,
+    reject_host_bank_account,
+    list_bank_verifications,
 )
 from auth.dependencies import require_roles, require_super_admin
 from auth.schema import (
@@ -77,6 +81,15 @@ _admin_only = require_roles(
 )
 
 _organizer_only = require_roles(
+    AccountType.individual,
+    AccountType.organization,
+)
+
+# Read-only organizer dashboard views are also available to admins, who see
+# a platform-wide view (get_finance_stats / list_orders / list_payouts all
+# scope by role).
+_organizer_or_admin = require_roles(
+    AccountType.admin,
     AccountType.individual,
     AccountType.organization,
 )
@@ -437,6 +450,63 @@ def update_host_endpoint(
 
 
 # ---------------------------------------------------------------------------
+# Admin bank-account verification
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/bank-verifications",
+    response_model=list[BankVerificationItem],
+)
+def get_bank_verifications(
+    status: str | None = None,
+    session: Session = Depends(get_session),
+    _: User = Depends(_admin_only),
+) -> list[BankVerificationItem]:
+    """
+    Organizers' bank accounts for review. Pass `?status=pending` to filter
+    (pending | verified | rejected).
+    """
+    return [
+        BankVerificationItem.model_validate(host)
+        for host in list_bank_verifications(session, status=status)
+    ]
+
+
+@router.post(
+    "/bank-verifications/{host_id}/verify",
+    response_model=BankVerificationItem,
+)
+def verify_bank_account_endpoint(
+    host_id: UUID,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(_admin_only),
+) -> BankVerificationItem:
+    """Confirm an organizer's bank account with Paystack and mark it verified."""
+    host = verify_host_bank_account(session, host_id, admin=current_user)
+    return BankVerificationItem.model_validate(host)
+
+
+@router.post(
+    "/bank-verifications/{host_id}/reject",
+    response_model=BankVerificationItem,
+)
+def reject_bank_account_endpoint(
+    host_id: UUID,
+    data: BankRejectionRequest,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(_admin_only),
+) -> BankVerificationItem:
+    """Reject an organizer's submitted bank account with a reason."""
+    host = reject_host_bank_account(
+        session,
+        host_id,
+        admin=current_user,
+        reason=data.reason,
+    )
+    return BankVerificationItem.model_validate(host)
+
+
+# ---------------------------------------------------------------------------
 # Admin passwords
 # ---------------------------------------------------------------------------
 
@@ -502,7 +572,7 @@ def set_admin_password_endpoint(
 )
 def organizer_summary(
     session: Session = Depends(get_session),
-    current_user: User = Depends(_organizer_only),
+    current_user: User = Depends(_organizer_or_admin),
 ) -> FinanceStats:
     """
     Totals for the organizer's own events. Amounts are in naira.
@@ -521,7 +591,7 @@ def organizer_summary(
 def organizer_orders(
     status: OrderStatus | None = None,
     session: Session = Depends(get_session),
-    current_user: User = Depends(_organizer_only),
+    current_user: User = Depends(_organizer_or_admin),
 ) -> list[OrderListItem]:
     """Orders for all of the organizer's own events. `total` is in naira."""
     return [
@@ -568,7 +638,7 @@ def organizer_request_payout(
 )
 def organizer_payouts(
     session: Session = Depends(get_session),
-    current_user: User = Depends(_organizer_only),
+    current_user: User = Depends(_organizer_or_admin),
 ) -> list[PayoutListItem]:
     """List payout requests belonging to the authenticated organizer."""
 
