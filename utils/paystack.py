@@ -132,3 +132,239 @@ def resolve_account(account_number: str, bank_code: str) -> dict:
         "bank_account_number": account_number,
         "bank_account_name": resp.json()["data"]["account_name"],
     }
+
+
+def create_transfer_recipient(
+    *,
+    name: str,
+    account_number: str,
+    bank_code: str,
+) -> str:
+    """
+    Create a Nigerian bank transfer recipient.
+
+    Returns the Paystack recipient_code.
+    Paystack retrieves an existing record for duplicate account numbers.
+    """
+    payload = {
+        "type": "nuban",
+        "name": name,
+        "account_number": account_number,
+        "bank_code": bank_code,
+        "currency": "NGN",
+    }
+
+    resp = _post("/transferrecipient", payload)
+
+    if resp.status_code not in (200, 201):
+        logger.error(
+            "Paystack recipient creation failed: HTTP %s: %s",
+            resp.status_code,
+            _error_message(resp),
+        )
+        raise AppError(
+            "Could not register the payout bank account with Paystack.",
+            status_code=502,
+        )
+
+    data = resp.json().get("data") or {}
+    recipient_code = data.get("recipient_code")
+
+    if not recipient_code:
+        logger.error("Paystack recipient response has no recipient_code")
+        raise AppError(
+            "Paystack did not return a valid transfer recipient.",
+            status_code=502,
+        )
+
+    return recipient_code
+
+
+def initiate_transfer(
+    *,
+    amount: int,
+    recipient_code: str,
+    reference: str,
+    reason: str,
+) -> dict:
+    """
+    Initiate a Nigerian bank transfer.
+
+    Amount must be in kobo.
+    The caller must persist the unique reference before calling this function.
+
+    Never automatically retry this request after an uncertain outcome.
+    """
+    if amount <= 0:
+        raise AppError("Transfer amount must be greater than zero.", status_code=400)
+
+    if not recipient_code:
+        raise AppError("A valid transfer recipient is required.", status_code=400)
+
+    if not 16 <= len(reference) <= 50:
+        raise AppError(
+            "Transfer reference must contain between 16 and 50 characters.",
+            status_code=400,
+        )
+
+    allowed = set("abcdefghijklmnopqrstuvwxyz0123456789-_")
+    if any(char not in allowed for char in reference):
+        raise AppError(
+            "Transfer reference contains unsupported characters.",
+            status_code=400,
+        )
+
+    payload = {
+        "source": "balance",
+        "amount": amount,
+        "recipient": recipient_code,
+        "reference": reference,
+        "reason": reason[:100],
+        "currency": "NGN",
+    }
+
+    resp = _post("/transfer", payload)
+
+    if resp.status_code != 200:
+        logger.error(
+            "Paystack transfer initiation failed for %s: HTTP %s: %s",
+            reference,
+            resp.status_code,
+            _error_message(resp),
+        )
+        raise AppError(
+            "Paystack could not confirm transfer initiation. "
+            "Check the transfer status before attempting another request.",
+            status_code=502,
+        )
+
+    data = resp.json().get("data") or {}
+
+    if not data.get("reference"):
+        logger.error("Paystack transfer response has no reference")
+        raise AppError(
+            "Paystack returned an incomplete transfer response.",
+            status_code=502,
+        )
+
+    if data["reference"] != reference:
+        logger.error(
+            "Paystack returned an unexpected transfer reference: %s",
+            data["reference"],
+        )
+        raise AppError(
+            "Paystack returned an unexpected transfer reference. "
+            "Manual reconciliation is required.",
+            status_code=502,
+        )
+
+    return data
+
+
+
+def verify_transfer(reference: str) -> dict | None:
+    """
+    Retrieve Paystack's transfer record using its reference.
+
+    Returns None only when Paystack responds that the transfer
+    does not exist.
+
+    Never initiate another transfer from this function.
+    """
+    if not isinstance(reference, str) or not reference.strip():
+        raise AppError(
+            "A valid transfer reference is required.",
+            status_code=400,
+        )
+
+    reference = reference.strip()
+
+    resp = _get(
+        f"/transfer/verify/{quote(reference, safe='')}"
+    )
+
+    # A 404 means the requested transfer was not found.
+    if resp.status_code == 404:
+        return None
+
+    # Other non-success responses must not be treated as missing transfers.
+    if resp.status_code != 200:
+        logger.error(
+            "Paystack transfer verification failed for %s: HTTP %s: %s",
+            reference,
+            resp.status_code,
+            _error_message(resp),
+        )
+        raise AppError(
+            "Could not verify the transfer. Check its status before "
+            "taking further action.",
+            status_code=502,
+        )
+
+    try:
+        response_data = resp.json()
+    except ValueError as exc:
+        logger.error(
+            "Paystack returned invalid JSON when verifying transfer %s",
+            reference,
+        )
+        raise AppError(
+            "Paystack returned an invalid verification response.",
+            status_code=502,
+        ) from exc
+
+    if not isinstance(response_data, dict):
+        raise AppError(
+            "Paystack returned an invalid verification response.",
+            status_code=502,
+        )
+
+    data = response_data.get("data")
+
+    if not isinstance(data, dict):
+        raise AppError(
+            "Paystack returned incomplete transfer information.",
+            status_code=502,
+        )
+
+    if data.get("reference") != reference:
+        logger.error(
+            "Paystack transfer reference mismatch. Expected %s, received %s",
+            reference,
+            data.get("reference"),
+        )
+        raise AppError(
+            "Paystack returned an unexpected transfer reference.",
+            status_code=502,
+        )
+
+    return data
+
+
+
+"""Paystack API client for payments, bank verification, and transfers."""
+def _post(path: str, data: dict) -> httpx.Response:
+    """Send an authenticated POST request to Paystack."""
+    if not settings.PAYSTACK_SECRET_KEY:
+        raise AppError(
+            "Payment service is not configured. Please contact support.",
+            status_code=503,
+        )
+
+    try:
+        with httpx.Client(timeout=15) as client:
+            return client.post(
+                f"{PAYSTACK_API}{path}",
+                json=data,
+                headers={
+                    "Authorization": f"Bearer {settings.PAYSTACK_SECRET_KEY}",
+                    "Content-Type": "application/json",
+                },
+            )
+    except httpx.RequestError as exc:
+        logger.exception("Paystack POST request failed for %s", path)
+        raise AppError(
+            "The payment provider could not confirm the request outcome. "
+            "Do not retry this operation until its status has been checked.",
+            status_code=503,
+        ) from exc

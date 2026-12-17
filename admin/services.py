@@ -1,15 +1,27 @@
 
 from datetime import datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.orm import selectinload
 from sqlmodel import Session, func, select
 
 from admin.schema import DashboardStats, FinanceStats, OrderStats
 from core.exceptions import AppError
-from model.booking import Order, OrderStatus, Payment, Payout, PayoutStatus
+from model.booking import (
+    Order,
+    OrderStatus,
+    Payment,
+    PaymentStatus,
+    Payout,
+    PayoutStatus,
+)
 from model.event import Event, EventStatus, TicketType
 from model.user import AccountType, User
+from utils.paystack import (
+    create_transfer_recipient,
+    initiate_transfer,
+    verify_transfer,
+)
 
 
 
@@ -579,3 +591,354 @@ def get_host(
 
     return host
 
+
+
+def initiate_payout_transfer(
+    session: Session,
+    payout_id: UUID,
+    *,
+    admin: User,
+) -> Payout:
+    """
+    Initiate an approved organizer payout through Paystack.
+
+    The payout is committed as processing before the transfer request.
+    Uncertain outcomes must be reconciled using the saved reference.
+    Never blindly retry a transfer.
+    """
+
+    if admin.account_type != AccountType.admin:
+        raise AppError(
+            "Only administrators can initiate payouts",
+            status_code=403,
+        )
+
+    payout = session.get(Payout, payout_id)
+
+    if not payout:
+        raise AppError("Payout not found", status_code=404)
+
+    if payout.status != PayoutStatus.approved:
+        raise AppError(
+            "Only approved payouts can be initiated",
+            status_code=400,
+        )
+
+    if not all((
+        payout.bank_name,
+        payout.bank_code,
+        payout.bank_account_number,
+        payout.bank_account_name,
+    )):
+        raise AppError(
+            "The payout does not have complete verified bank details",
+            status_code=400,
+        )
+
+    # Create the recipient if one has not already been saved.
+    # This does not initiate a transfer.
+    recipient_code = payout.paystack_recipient_code
+
+    if not recipient_code:
+        recipient_code = create_transfer_recipient(
+            name=payout.bank_account_name,
+            account_number=payout.bank_account_number,
+            bank_code=payout.bank_code,
+        )
+
+    # Reserve the payout and persist its unique reference.
+    try:
+        locked_payout = session.exec(
+            select(Payout)
+            .where(Payout.uuid == payout_id)
+            .execution_options(populate_existing=True)
+            .with_for_update()
+        ).first()
+
+        if not locked_payout:
+            raise AppError(
+                "Payout not found",
+                status_code=404,
+            )
+
+        if locked_payout.status != PayoutStatus.approved:
+            raise AppError(
+                "This payout has already been processed or is no longer approved",
+                status_code=409,
+            )
+
+        if locked_payout.transfer_reference:
+            raise AppError(
+                "This payout already has a transfer reference. "
+                "Reconcile its status before proceeding.",
+                status_code=409,
+            )
+
+        reference = f"payout_{uuid4().hex}"
+        now = datetime.utcnow()
+
+        locked_payout.paystack_recipient_code = (
+            locked_payout.paystack_recipient_code or recipient_code
+        )
+        locked_payout.transfer_reference = reference
+        locked_payout.status = PayoutStatus.processing
+        locked_payout.processing_at = now
+        locked_payout.failure_reason = None
+        locked_payout.updated_at = now
+
+        # Capture everything needed before committing.
+        # Do not refresh the ORM object before the Paystack request.
+        amount_kobo = locked_payout.amount
+        saved_recipient_code = locked_payout.paystack_recipient_code
+        saved_reference = locked_payout.transfer_reference
+        saved_payout_uuid = locked_payout.uuid
+
+        session.add(locked_payout)
+        session.commit()
+
+    except Exception:
+        session.rollback()
+        raise
+
+    # The database transaction is now closed.
+    # If this call has an uncertain outcome, leave the payout processing
+    # and reconcile using saved_reference. Never generate another reference.
+    transfer_data = initiate_transfer(
+        amount=amount_kobo,
+        recipient_code=saved_recipient_code,
+        reference=saved_reference,
+        reason=f"Organizer payout {saved_payout_uuid}",
+    )
+
+    transfer_code = transfer_data.get("transfer_code")
+
+    if not transfer_code:
+        raise AppError(
+            "Paystack did not return a transfer code. "
+            "Manual reconciliation is required.",
+            status_code=502,
+        )
+
+    # Persist the transfer code. A webhook may already have updated
+    # the payout status while the Paystack request was in progress.
+    try:
+        final_payout = session.exec(
+            select(Payout)
+            .where(Payout.uuid == payout_id)
+            .execution_options(populate_existing=True)
+            .with_for_update()
+        ).first()
+
+        if not final_payout:
+            raise AppError(
+                "Payout record disappeared during transfer processing",
+                status_code=500,
+            )
+
+        if final_payout.transfer_reference != saved_reference:
+            raise AppError(
+                "Payout transfer reference changed unexpectedly",
+                status_code=409,
+            )
+
+        if (
+            final_payout.transfer_code
+            and final_payout.transfer_code != transfer_code
+        ):
+            raise AppError(
+                "Transfer code mismatch. Manual reconciliation is required.",
+                status_code=409,
+            )
+
+        final_payout.transfer_code = (
+            final_payout.transfer_code or transfer_code
+        )
+        final_payout.updated_at = datetime.utcnow()
+
+        session.add(final_payout)
+        session.commit()
+        session.refresh(final_payout)
+
+        return final_payout
+
+    except Exception:
+        session.rollback()
+        raise
+
+
+
+def reconcile_organizer_payout(
+    session: Session,
+    payout_id: UUID,
+    *,
+    admin: User,
+) -> Payout:
+    """
+    Reconcile an existing organizer payout against Paystack.
+
+    This function NEVER initiates a transfer.
+    It only retrieves the existing transfer using its saved reference.
+    """
+
+    if admin.account_type != AccountType.admin:
+        raise AppError(
+            "Only administrators can reconcile payouts",
+            status_code=403,
+        )
+
+    payout = session.get(Payout, payout_id)
+
+    if not payout:
+        raise AppError("Payout not found", status_code=404)
+
+    reference = payout.transfer_reference
+
+    if not reference:
+        raise AppError(
+            "This payout has no Paystack transfer reference",
+            status_code=400,
+        )
+
+    # Retrieve the existing transfer. No money is sent here.
+    transfer_data = verify_transfer(reference)
+
+    if transfer_data is None:
+        raise AppError(
+            "Paystack could not find this transfer. "
+            "Do not initiate another transfer until its outcome is investigated.",
+            status_code=409,
+        )
+
+    # Verify that the returned transfer belongs to this payout.
+    if transfer_data.get("reference") != reference:
+        raise AppError(
+            "Paystack returned an unexpected transfer reference",
+            status_code=409,
+        )
+
+    if transfer_data.get("amount") != payout.amount:
+        raise AppError(
+            "Paystack transfer amount does not match the payout",
+            status_code=409,
+        )
+
+    if transfer_data.get("currency") != "NGN":
+        raise AppError(
+            "Paystack transfer currency does not match NGN",
+            status_code=409,
+        )
+
+    transfer_code = transfer_data.get("transfer_code")
+
+    if not isinstance(transfer_code, str) or not transfer_code:
+        raise AppError(
+            "Paystack returned no valid transfer code",
+            status_code=409,
+        )
+
+    provider_status = transfer_data.get("status")
+
+    status_mapping = {
+        "success": PayoutStatus.paid,
+        "failed": PayoutStatus.failed,
+        "reversed": PayoutStatus.reversed,
+    }
+
+    # Pending and other non-terminal statuses must not be treated as paid.
+    new_status = status_mapping.get(provider_status)
+
+    if new_status is None:
+        raise AppError(
+            f"Transfer is still awaiting final confirmation. "
+            f"Paystack status: {provider_status}",
+            status_code=409,
+        )
+
+    try:
+        locked_payout = session.exec(
+            select(Payout)
+            .where(Payout.uuid == payout_id)
+            .execution_options(populate_existing=True)
+            .with_for_update()
+        ).first()
+
+        if not locked_payout:
+            raise AppError("Payout not found", status_code=404)
+
+        if locked_payout.transfer_reference != reference:
+            raise AppError(
+                "Payout reference changed during reconciliation",
+                status_code=409,
+            )
+
+        if (
+            locked_payout.transfer_code
+            and locked_payout.transfer_code != transfer_code
+        ):
+            raise AppError(
+                "Paystack transfer code does not match the saved payout record",
+                status_code=409,
+            )
+
+        # Protect against overwriting a terminal state with an older response.
+        if locked_payout.status in (
+            PayoutStatus.paid,
+            PayoutStatus.failed,
+            PayoutStatus.reversed,
+        ):
+            if locked_payout.status != new_status:
+                raise AppError(
+                    "Paystack status conflicts with the existing payout status. "
+                    "Manual investigation is required.",
+                    status_code=409,
+                )
+
+            return locked_payout
+
+        if locked_payout.status != PayoutStatus.processing:
+            raise AppError(
+                "Only processing payouts can be reconciled",
+                status_code=409,
+            )
+
+        now = datetime.utcnow()
+
+        locked_payout.transfer_code = transfer_code
+        locked_payout.status = new_status
+
+        if new_status == PayoutStatus.paid:
+            locked_payout.paid_at = locked_payout.paid_at or now
+            locked_payout.failure_reason = None
+
+        elif new_status == PayoutStatus.failed:
+            locked_payout.failure_reason = (
+                transfer_data.get("reason")
+                or "Paystack reported that the transfer failed."
+            )[:500]
+
+        elif new_status == PayoutStatus.reversed:
+            locked_payout.reversed_at = (
+                locked_payout.reversed_at or now
+            )
+            locked_payout.failure_reason = (
+                transfer_data.get("reason")
+                or "Paystack reported that the transfer was reversed."
+            )[:500]
+
+        locked_payout.updated_at = now
+
+        session.add(locked_payout)
+        session.commit()
+        session.refresh(locked_payout)
+
+        logger.info(
+            "Payout %s reconciled against Paystack. Status: %s",
+            locked_payout.uuid,
+            locked_payout.status.value,
+        )
+
+        return locked_payout
+
+    except Exception:
+        session.rollback()
+        raise

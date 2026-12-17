@@ -21,6 +21,7 @@ from admin.schema import (
 )
 from admin.services import (
     approve_payout,
+    initiate_payout_transfer,
     reject_payout,
     get_dashboard_stats,
     get_finance_stats,
@@ -301,6 +302,45 @@ def approve_payout_endpoint(
     )
 
 
+
+@router.post(
+    "/finance/payouts/{payout_id}/transfer",
+    response_model=PayoutListItem,
+)
+def initiate_payout_transfer_endpoint(
+    payout_id: UUID,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(_admin_only),
+) -> PayoutListItem:
+    """
+    Initiate an approved organizer payout through Paystack.
+
+    Only administrators can initiate transfers.
+    """
+
+    payout = initiate_payout_transfer(
+        session,
+        payout_id,
+        admin=current_user,
+    )
+
+    logger.info(
+        "Admin %s initiated transfer for payout %s. Reference: %s",
+        current_user.uuid,
+        payout.uuid,
+        payout.transfer_reference,
+    )
+
+    return PayoutListItem(
+        uuid=payout.uuid,
+        date=payout.created_at,
+        event=None,
+        amount=payout.amount,
+        status=payout.status,
+    )
+
+
+
 @router.post(
     "/finance/payouts/{payout_id}/reject",
     response_model=PayoutListItem,
@@ -546,3 +586,40 @@ def organizer_payouts(
         )
         for payout in list_payouts(session, current_user)
     ]
+
+
+@router.post(
+    "/finance/payouts/{payout_id}/reconcile",
+    response_model=PayoutListItem,
+)
+def reconcile_organizer_payout_endpoint(
+    payout_id: UUID,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(_admin_only),
+) -> PayoutListItem:
+    """
+    Reconcile an existing payout against Paystack.
+
+    This endpoint does not initiate a transfer.
+    """
+
+    payout = reconcile_organizer_payout(
+        session,
+        payout_id,
+        admin=current_user,
+    )
+
+    logger.info(
+        "Admin %s reconciled payout %s. Status: %s",
+        current_user.uuid,
+        payout.uuid,
+        payout.status.value,
+    )
+
+    return PayoutListItem(
+        uuid=payout.uuid,
+        date=payout.created_at,
+        event=None,
+        amount=payout.amount,
+        status=payout.status,
+    )
